@@ -1,0 +1,78 @@
+//! JNI bridge between the Android app and the YouTube code shared with the desktop app.
+//! Every call returns JSON: {"ok": ...} or {"error": "..."}.
+
+// The desktop app's own file, so a fix there reaches Android too.
+#[allow(dead_code)]
+#[path = "../../../src/innertube.rs"]
+mod innertube;
+
+/// The part of the desktop app's `locale` that `innertube` uses.
+mod locale {
+    pub struct Locale {
+        pub hl: &'static str,
+        pub gl: &'static str,
+    }
+    pub const ENGLISH: Locale = Locale { hl: "en", gl: "US" };
+}
+
+mod search;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::OnceLock;
+
+use jni::JNIEnv;
+use jni::objects::{JObject, JString};
+use jni::sys::jstring;
+use serde_json::{Value, json};
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ytmcore"));
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime")
+    })
+}
+
+fn http() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(reqwest::Client::new)
+}
+
+async fn stream(video_id: &str) -> anyhow::Result<Value> {
+    let web = search::web(http(), false).await?;
+    let found = match innertube::audio_stream(http(), video_id, &web.visitor_data, innertube::Want::Play).await {
+        Ok(s) => Ok((s, innertube::UA)),
+        Err(first) => {
+            log::warn!("visionOS: {first:#}");
+            // A fresh visitor ID, then the client that plays Made for Kids songs.
+            let web = search::web(http(), true).await?;
+            match innertube::audio_stream(http(), video_id, &web.visitor_data, innertube::Want::Play).await {
+                Ok(s) => Ok((s, innertube::UA)),
+                Err(_) => innertube::ios_producer_audio_stream(http(), video_id, &web.visitor_data).await.map(|s| (s, innertube::IOS_PRODUCER_UA)),
+            }
+        }
+    };
+    let (s, ua) = found?;
+    Ok(json!({ "url": s.url, "size": s.size, "userAgent": ua }))
+}
+
+fn reply<'l>(env: &mut JNIEnv<'l>, input: JString<'l>, run: impl FnOnce(String) -> anyhow::Result<Value>) -> jstring {
+    let result = env.get_string(&input).map(String::from).map_err(anyhow::Error::from).and_then(|text| {
+        catch_unwind(AssertUnwindSafe(|| run(text))).unwrap_or_else(|_| Err(anyhow::anyhow!("internal error")))
+    });
+    let out = match result {
+        Ok(v) => json!({ "ok": v }),
+        Err(e) => json!({ "error": format!("{e:#}") }),
+    };
+    env.new_string(out.to_string()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_personal_ytmrs_Core_search<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, query: JString<'l>) -> jstring {
+    reply(&mut env, query, |q| runtime().block_on(search::songs(http(), &q)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_personal_ytmrs_Core_stream<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, video_id: JString<'l>) -> jstring {
+    reply(&mut env, video_id, |id| runtime().block_on(stream(&id)))
+}
