@@ -61,7 +61,7 @@ object SpotifyAuth {
         userId = p.getString("userId", null)
     }
 
-    fun setClientId(id: String) {
+    fun saveClientId(id: String) {
         clientId = id.trim()
         prefs?.edit()?.putString("client", clientId)?.apply()
     }

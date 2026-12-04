@@ -41,6 +41,7 @@ class HomeState {
     var attempt by mutableIntStateOf(0)
     var open by mutableStateOf<Song?>(null)
     var songs by mutableStateOf<List<Song>?>(null)
+    var listAttempt by mutableIntStateOf(0)
     val scroll = LazyListState()
 
     fun reload() {
@@ -212,7 +213,7 @@ private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (Li
         state.error = null
     }
     BackHandler { close() }
-    LaunchedEffect(list.id, state.songs == null) {
+    LaunchedEffect(list.id, state.songs == null, state.listAttempt) {
         if (state.songs != null) return@LaunchedEffect
         state.error = null
         try {
@@ -233,7 +234,12 @@ private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (Li
         onPlay = onPlay,
         onEnqueue = onEnqueue,
         onBack = { close() },
-        onRefresh = { state.songs = null },
+        onRefresh = {
+            // After a failed load there are no songs to clear: the count asks again.
+            state.songs = null
+            state.error = null
+            state.listAttempt++
+        },
         onRemoved = { gone -> state.songs = state.songs?.filter { it !== gone } },
     )
 }

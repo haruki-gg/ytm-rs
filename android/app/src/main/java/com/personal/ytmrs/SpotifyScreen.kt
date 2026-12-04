@@ -170,7 +170,7 @@ fun SpotifyScreen(onBack: () -> Unit) {
                     SpotifyAuth.notice?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
                     Button(
                         onClick = {
-                            if (!SpotifyAuth.clientIdIsBuiltIn) SpotifyAuth.setClientId(clientField)
+                            if (!SpotifyAuth.clientIdIsBuiltIn) SpotifyAuth.saveClientId(clientField)
                             SpotifyAuth.begin(context)
                         },
                         enabled = (SpotifyAuth.clientIdIsBuiltIn || clientField.isNotBlank()) && !busy,

@@ -21,6 +21,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        Store.init(this)
         Downloads.init(this)
         val sources = DataSource.Factory { YouTubeDataSource() }
         val player = ExoPlayer.Builder(this)
@@ -33,6 +34,7 @@ class PlaybackService : MediaSessionService() {
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
             false,
         )
+        Autoplay.attach(player)
         session = MediaSession.Builder(this, player).setCallback(object : MediaSession.Callback {
             // A controller's items arrive without their URI: put it back.
             override fun onAddMediaItems(
@@ -53,6 +55,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        Autoplay.detach()
         session?.run {
             player.release()
             release()
