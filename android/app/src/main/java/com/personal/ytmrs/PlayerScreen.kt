@@ -15,12 +15,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
 
 private enum class View { Cover, Lyrics, Queue }
 
@@ -73,18 +71,17 @@ private fun toggle(player: Player, playing: Boolean) {
     player.play()
 }
 
-private fun time(ms: Long): String {
-    val s = ms.coerceAtLeast(0) / 1000
-    return "%d:%02d".format(s / 60, s % 60)
-}
-
 /** YouTube's thumbnail addresses name their size: ask for a big one. */
 private fun large(url: String?) = url?.replace(Regex("=w\\d+-h\\d+"), "=w720-h720")
 
 @Composable
 fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
-    val data = state.item?.mediaMetadata ?: return
+    val item = state.item ?: return
+    val data = item.mediaMetadata
+    val progress = rememberProgress(player, item.mediaId)
     Surface(tonalElevation = 4.dp) {
+      Column {
+        SeekBar(player, progress, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(data.artworkUri, null, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -96,6 +93,7 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
             }
             IconButton(onClick = { player.seekToNext() }) { Icon(Icons.Filled.SkipNext, "Siguiente") }
         }
+      }
     }
 }
 
@@ -104,19 +102,9 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
 fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
     val item = state.item ?: return
     val data = item.mediaMetadata
-    var position by remember(item.mediaId) { mutableLongStateOf(0L) }
-    var duration by remember(item.mediaId) { mutableLongStateOf(0L) }
-    var drag by remember(item.mediaId) { mutableStateOf<Float?>(null) }
+    val progress = rememberProgress(player, item.mediaId)
     var view by remember { mutableStateOf(View.Cover) }
-    val lyrics = rememberLyrics(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), duration)
-
-    LaunchedEffect(player, item.mediaId) {
-        while (true) {
-            position = player.currentPosition
-            duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
-            delay(250)
-        }
-    }
+    val lyrics = rememberLyrics(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), progress.duration)
 
     // A Surface takes the touches, so none reach the search screen underneath.
     Surface(Modifier.fillMaxSize()) {
@@ -134,8 +122,8 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (view == View.Lyrics) {
-                    LyricsView(lyrics, position) {
-                        position = it
+                    LyricsView(lyrics, progress.position) {
+                        progress.position = it
                         player.seekTo(it)
                     }
                 } else if (view == View.Queue) {
@@ -166,22 +154,7 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
             Text(data.artist?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.error != null) Text("No se pudo reproducir. Toca reproducir para reintentar.", color = MaterialTheme.colorScheme.error)
             if (state.buffering) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-            Slider(
-                value = drag ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                onValueChange = { drag = it },
-                onValueChangeFinished = {
-                    drag?.let {
-                        position = (it * duration).toLong()
-                        player.seekTo(position)
-                    }
-                    drag = null
-                },
-                enabled = duration > 0,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(time(drag?.let { (it * duration).toLong() } ?: position))
-                Text(time(duration))
-            }
+            SeekBar(player, progress, Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 val on = MaterialTheme.colorScheme.primary
                 val off = MaterialTheme.colorScheme.onSurfaceVariant
