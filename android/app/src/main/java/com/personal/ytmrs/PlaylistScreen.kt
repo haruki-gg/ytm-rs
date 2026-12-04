@@ -88,7 +88,7 @@ fun PlaylistPage(
     var menu by remember(list.id) { mutableStateOf(false) }
 
     val all = songs.orEmpty()
-    val ordered = if (sorted) all.sortedWith(compareBy<Song>(String.CASE_INSENSITIVE_ORDER) { it.title }) else all
+    val ordered = if (sorted) all.sortedBy { it.title.lowercase() } else all
     val needle = query.trim()
     val shown = if (searching && needle.isNotEmpty()) {
         ordered.filter { it.title.contains(needle, ignoreCase = true) || it.subtitle.contains(needle, ignoreCase = true) }
