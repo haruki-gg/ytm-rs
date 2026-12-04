@@ -1,8 +1,10 @@
 package com.personal.ytmrs
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,7 +13,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -19,6 +26,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import kotlin.math.abs
 
 private enum class View { Cover, Lyrics, Queue }
 
@@ -106,9 +114,64 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
     var view by remember { mutableStateOf(View.Cover) }
     val lyrics = rememberLyrics(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), progress.duration)
 
+    // Pulling the queue down past its first song closes the queue.
+    val pull = remember { floatArrayOf(0f) }
+    val closeQueue = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f) pull[0] = 0f
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    pull[0] += available.y
+                    if (pull[0] > 160f) {
+                        pull[0] = 0f
+                        view = View.Cover
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     // A Surface takes the touches, so none reach the search screen underneath.
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)
+                // Swipes: up opens the queue, down goes back (the cover first, then out of the
+                // player), left skips to the next song and right returns to the previous one.
+                .pointerInput(view) {
+                    val reach = 72.dp.toPx()
+                    var dx = 0f
+                    var dy = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            dx = 0f
+                            dy = 0f
+                        },
+                        onDrag = { _, drag ->
+                            dx += drag.x
+                            dy += drag.y
+                        },
+                        onDragEnd = {
+                            if (abs(dx) > abs(dy)) {
+                                if (dx < -reach) {
+                                    if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                                } else if (dx > reach) {
+                                    if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else player.seekTo(0L)
+                                }
+                            } else if (dy < -reach) {
+                                view = View.Queue
+                            } else if (dy > reach) {
+                                if (view == View.Cover) onClose() else view = View.Cover
+                            }
+                        },
+                    )
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -128,7 +191,8 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                         player.seekTo(it)
                     }
                 } else if (view == View.Queue) {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, state.index - 1))
+                    LazyColumn(Modifier.fillMaxSize().nestedScroll(closeQueue), state = listState) {
                         items(state.queue.size) { i ->
                             val m = state.queue[i].mediaMetadata
                             val color = if (i == state.index) MaterialTheme.colorScheme.primary else Color.Unspecified
