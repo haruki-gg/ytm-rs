@@ -21,13 +21,19 @@ object LibraryEvents {
     }
 }
 
-/** Asks for the name of a new playlist. */
+/** Asks for a playlist's name: a new one, or with [initial], the one to rename. */
 @Composable
-fun NewPlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+fun NewPlaylistDialog(
+    onDismiss: () -> Unit,
+    heading: String = "Nueva playlist",
+    initial: String = "",
+    action: String = "Crear",
+    onCreate: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nueva playlist") },
+        title = { Text(heading) },
         text = {
             OutlinedTextField(
                 value = name,
@@ -36,7 +42,7 @@ fun NewPlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
                 placeholder = { Text("Nombre") },
             )
         },
-        confirmButton = { TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("Crear") } },
+        confirmButton = { TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text(action) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

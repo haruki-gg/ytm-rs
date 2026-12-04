@@ -1,6 +1,5 @@
 package com.personal.ytmrs
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -39,9 +38,7 @@ class HomeState {
     var page by mutableStateOf<HomePage?>(null)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
-    var open by mutableStateOf<Song?>(null)
-    var songs by mutableStateOf<List<Song>?>(null)
-    var listAttempt by mutableIntStateOf(0)
+    val list = OpenList()
     val scroll = LazyListState()
 
     fun reload() {
@@ -67,7 +64,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
             state.signedIn = Account.signedIn()
             state.chip = null
             state.chips = emptyList()
-            state.open = null
+            state.list.close()
             state.reload()
         }
     }
@@ -100,9 +97,8 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
         }
     }
 
-    val open = state.open
-    if (open != null) {
-        OpenList(state, open, canPlay, onPlay, onEnqueue)
+    if (state.list.list != null) {
+        ListScreen(state.list, canPlay, onPlay, onEnqueue)
         return
     }
 
@@ -143,9 +139,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
             val songs = section.items.filter { !it.isList }.map { it.song }
             fun select(item: Item) {
                 if (item.isList) {
-                    state.songs = null
-                    state.error = null
-                    state.open = item.song
+                    state.list.open(item.song)
                 } else if (canPlay) {
                     onRadio(songs, songs.indexOf(item.song).coerceAtLeast(0))
                 }
@@ -202,44 +196,4 @@ fun Cover(song: Song, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
         Text(song.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(song.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-/** A playlist's or album's songs, opened from the home page. */
-@Composable
-private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
-    fun close() {
-        state.open = null
-        state.songs = null
-        state.error = null
-    }
-    BackHandler { close() }
-    LaunchedEffect(list.id, state.songs == null, state.listAttempt) {
-        if (state.songs != null) return@LaunchedEffect
-        state.error = null
-        try {
-            // An album's rows have no covers of their own: they take the album's.
-            state.songs = withContext(Dispatchers.IO) { Core.account(list.id) }
-                .map { if (it.thumbnail.isEmpty()) it.copy(thumbnail = list.thumbnail) else it }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            state.error = e.message
-        }
-    }
-    PlaylistPage(
-        list = list,
-        songs = state.songs,
-        error = state.error,
-        canPlay = canPlay,
-        onPlay = onPlay,
-        onEnqueue = onEnqueue,
-        onBack = { close() },
-        onRefresh = {
-            // After a failed load there are no songs to clear: the count asks again.
-            state.songs = null
-            state.error = null
-            state.listAttempt++
-        },
-        onRemoved = { gone -> state.songs = state.songs?.filter { it !== gone } },
-    )
 }

@@ -196,8 +196,8 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
             now.error?.takeIf { now.playing }?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
                 0 -> Home(home, player != null, ::playList, ::enqueueAll, ::playRadio)
-                1 -> SearchScreen(search, player != null, ::playList, ::playRadio)
-                2 -> Library(library, player != null, ::playList, ::enqueueAll)
+                1 -> SearchScreen(search, player != null, ::playList, ::enqueueAll, ::playRadio)
+                2 -> Library(library, player != null, ::playList, ::enqueueAll, ::playRadio)
                 else -> DownloadsScreen(downloads, player != null, ::playList, ::enqueueAll)
             }
         }
@@ -224,9 +224,7 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
                 expanded = false
             },
             onAlbum = { album, from ->
-                home.songs = null
-                home.error = null
-                home.open = Song(album.id, album.name, "", from.thumbnail)
+                home.list.open(Song(album.id, album.name, "", from.thumbnail))
                 tab = 0
                 expanded = false
             },

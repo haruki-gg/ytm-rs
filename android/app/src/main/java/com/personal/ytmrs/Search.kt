@@ -49,8 +49,14 @@ class SearchState {
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
-    var artist by mutableStateOf<String?>(null)
-    var page by mutableStateOf<Artist?>(null)
+    /** 0 everything, 1 albums, 2 playlists, 3 artists. */
+    var kind by mutableIntStateOf(0)
+    /** Albums or playlists, and the kind and words they are for. */
+    var lists by mutableStateOf<List<Song>?>(null)
+    var listsFor = ""
+    var listsError by mutableStateOf<String?>(null)
+    val artist = ArtistState()
+    val list = OpenList()
     val scroll = LazyListState()
 
     fun type(text: String) {
@@ -58,12 +64,10 @@ class SearchState {
         sent = false
     }
 
-    fun openArtist(id: String) {
-        page = null
-        error = null
-        artist = id
-    }
+    fun openArtist(id: String) = artist.open(id)
 }
+
+private val KINDS = listOf("Todo", "Álbumes", "Playlists", "Artistas")
 
 /** The latest searches, kept on this phone. */
 private object Recent {
@@ -81,9 +85,13 @@ private object Recent {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onRadio: (List<Song>, Int) -> Unit) {
-    if (state.artist != null) {
-        ArtistScreen(state, canPlay, onPlay, onRadio)
+fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit, onRadio: (List<Song>, Int) -> Unit) {
+    if (state.artist.id != null) {
+        ArtistScreen(state.artist, canPlay, onPlay, onEnqueue, onRadio)
+        return
+    }
+    if (state.list.list != null) {
+        ListScreen(state.list, canPlay, onPlay, onEnqueue)
         return
     }
     val context = LocalContext.current
@@ -136,6 +144,26 @@ fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int)
         }
         state.loading = false
     }
+    // Albums and playlists are only asked for when their filter is chosen.
+    LaunchedEffect(words, state.kind, state.attempt) {
+        state.listsError = null
+        val kind = state.kind
+        if (words.isEmpty() || (kind != 1 && kind != 2)) return@LaunchedEffect
+        val wanted = "$kind:$words"
+        if (state.listsFor == wanted && state.lists != null) return@LaunchedEffect
+        state.lists = null
+        state.listsFor = ""
+        delay(350)
+        try {
+            val found = withContext(Dispatchers.IO) { Core.find(words, kind == 1) }
+            state.lists = found
+            state.listsFor = wanted
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            state.listsError = e.message
+        }
+    }
     if (words.isNotEmpty()) BackHandler { state.type("") }
 
     Column(Modifier.fillMaxSize()) {
@@ -160,10 +188,28 @@ fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int)
             keyboardActions = KeyboardActions(onSearch = { send(state.query) }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         )
-        Box(Modifier.fillMaxWidth().height(4.dp)) {
-            if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val filtered = words.isNotEmpty() && (state.kind == 1 || state.kind == 2)
+        if (words.isNotEmpty()) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(KINDS.size) { i ->
+                    FilterChip(
+                        selected = state.kind == i,
+                        onClick = {
+                            state.kind = i
+                            focus.clearFocus()
+                            keep(words)
+                        },
+                        label = { Text(KINDS[i]) },
+                    )
+                }
+            }
         }
-        state.error?.let {
+        Box(Modifier.fillMaxWidth().height(4.dp)) {
+            val waiting = if (filtered) state.listsFor != "${state.kind}:$words" && state.listsError == null else state.loading
+            if (waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        val failure = if (filtered) state.listsError else state.error
+        failure?.let {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Error: $it", Modifier.weight(1f), color = MaterialTheme.colorScheme.error, maxLines = 3)
                 TextButton(onClick = { state.attempt++ }) { Text("Reintentar") }
@@ -172,7 +218,31 @@ fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int)
         val results = if (words.isEmpty()) null else state.results
         val past = if (words.isEmpty()) recent else recent.filter { it.startsWith(words, ignoreCase = true) }.take(2)
         val suggestions = results?.suggestions.orEmpty().filterNot { s -> past.any { it.equals(s, ignoreCase = true) } }
-        LazyColumn(Modifier.weight(1f), state = state.scroll) {
+        if (filtered) {
+            val found = state.lists?.takeIf { state.listsFor == "${state.kind}:$words" }
+            LazyColumn(Modifier.weight(1f)) {
+                items(found.orEmpty()) { row ->
+                    PageRow(row) {
+                        keep(words)
+                        focus.clearFocus()
+                        state.list.open(row)
+                    }
+                }
+                if (found?.isEmpty() == true) item { Text("Sin resultados", Modifier.padding(16.dp)) }
+            }
+        } else if (words.isNotEmpty() && state.kind == 3) {
+            val found = results?.takeIf { state.found == words }
+            LazyColumn(Modifier.weight(1f)) {
+                items(found?.artists.orEmpty()) { artist ->
+                    PageRow(artist, round = true) {
+                        keep(words)
+                        focus.clearFocus()
+                        state.openArtist(artist.id)
+                    }
+                }
+                if (found?.artists?.isEmpty() == true) item { Text("Sin resultados", Modifier.padding(16.dp)) }
+            }
+        } else LazyColumn(Modifier.weight(1f), state = state.scroll) {
             if (!state.sent) {
                 items(past) { text -> WordRow(text, words, Icons.Filled.History, { send(text) }, { state.type(text) }, { forget(text) }) }
                 items(suggestions.take(2)) { text -> WordRow(text, words, Icons.Filled.Search, { send(text) }, { state.type(text) }) }
@@ -230,7 +300,7 @@ private fun WordRow(text: String, typed: String, icon: ImageVector, onSend: () -
 }
 
 @Composable
-private fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
+internal fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
     ListItem(
         leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
         headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
@@ -240,85 +310,15 @@ private fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** A row that opens a page: an album, a playlist, or with [round], an artist. */
 @Composable
-private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onRadio: (List<Song>, Int) -> Unit) {
-    val id = state.artist ?: return
-    // An album or playlist opened from the profile.
-    var open by remember(id) { mutableStateOf<Song?>(null) }
-    var songs by remember(open?.id) { mutableStateOf<List<Song>?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-
-    fun back() {
-        state.error = null
-        if (open != null) open = null else state.artist = null
-    }
-    BackHandler { back() }
-    LaunchedEffect(id, open?.id, attempt, state.page == null) {
-        val list = open
-        if (if (list == null) state.page != null else songs != null) return@LaunchedEffect
-        state.error = null
-        try {
-            if (list == null) {
-                state.page = withContext(Dispatchers.IO) { Core.artist(id) }
-            } else {
-                songs = withContext(Dispatchers.IO) { Core.account(list.id) }
-                    .map { if (it.thumbnail.isEmpty()) it.copy(thumbnail = list.thumbnail) else it }
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            state.error = e.message
-        }
-    }
-
-    val page = state.page
-    val list = open
-    Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { back() }) { Icon(Icons.Filled.ArrowBack, "Volver") }
-            Text(list?.title ?: page?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-        }
-        state.error?.let {
-            Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { attempt++ }) { Text("Reintentar") }
-        }
-        if ((if (list == null) page == null else songs == null) && state.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f)) {
-            if (list != null) {
-                val rows = songs.orEmpty()
-                itemsIndexed(rows) { i, song -> ResultRow(song, canPlay) { onPlay(rows, i) } }
-            } else if (page != null) {
-                item {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        AsyncImage(page.thumbnail, null, Modifier.size(180.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                        Text(page.name, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        if (page.listeners.isNotEmpty()) Text(page.listeners, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { onPlay(page.songs, 0); Autoplay.on = true }, enabled = canPlay && page.songs.isNotEmpty()) { Text("Reproducir") }
-                            page.allSongs?.let { all ->
-                                OutlinedButton(onClick = { open = Song(all, "Canciones de ${page.name}", "", page.thumbnail) }) { Text("Todas las canciones") }
-                            }
-                        }
-                    }
-                }
-                if (page.songs.isNotEmpty()) item { Heading("Populares") }
-                itemsIndexed(page.songs) { i, song -> ResultRow(song, canPlay) { onRadio(page.songs, i) } }
-                items(page.sections) { section ->
-                    Heading(section.title)
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(section.items) { item ->
-                            Cover(item.song, if (item.isList) null else ({ SongMenu.song = item.song })) {
-                                if (item.isList) open = item.song else if (canPlay) onRadio(listOf(item.song), 0)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Heading(text: String) {
-    Text(text, Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+internal fun PageRow(row: Song, round: Boolean = false, onClick: () -> Unit) {
+    ListItem(
+        leadingContent = { AsyncImage(row.thumbnail, null, Modifier.size(56.dp).clip(if (round) CircleShape else RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
+        headlineContent = { Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(row.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingContent = { Icon(Icons.Filled.ChevronRight, "Abrir") },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }

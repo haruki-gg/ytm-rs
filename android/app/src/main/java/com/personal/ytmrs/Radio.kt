@@ -36,16 +36,22 @@ object Autoplay {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // Skipping while paused (from the notification or a headset too) starts the song.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) player?.play()
-            mediaItem?.let {
-                val data = it.mediaMetadata
-                Store.played(Song(it.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), data.artworkUri?.toString().orEmpty()))
-            }
+            record()
             extend()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            record()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) extend()
         }
+    }
+
+    private fun record() {
+        val p = player ?: return
+        if (p.isPlaying) p.currentMediaItem?.let { Store.played(it.toSong()) }
     }
 
     fun attach(service: Player) {

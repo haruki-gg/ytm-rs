@@ -12,6 +12,10 @@ const CONSENT: &str = "SOCS=CAISAiAD";
 const FALLBACK_VERSION: &str = "1.20261006.10.00";
 const ARTISTS: &str = "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
 const SONGS: &str = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
+// The desktop app's other search filters.
+const ALBUMS: &str = "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
+const PLAYLISTS: &str = "EgeKAQQoADgBahIQAxAEEAkQDhAKEAUQERAQEBU%3D";
+const COMMUNITY: &str = "EgeKAQQoAEABahIQAxAEEAkQDhAKEAUQERAQEBU%3D";
 
 #[derive(Clone)]
 pub struct Web {
@@ -90,7 +94,43 @@ pub async fn live(http: &reqwest::Client, query: &str) -> anyhow::Result<Value> 
     Ok(json!({"songs": songs?, "artists": artists.unwrap_or_default(), "suggestions": suggestions.unwrap_or_default()}))
 }
 
-fn artist_row(r: &Value) -> Option<Value> {
+/// Albums or playlists for the words typed. Playlists are YouTube's own and then other
+/// people's; one of the two failing leaves the other.
+pub async fn lists(http: &reqwest::Client, query: &str, albums: bool) -> anyhow::Result<Value> {
+    if albums {
+        return Ok(Value::Array(lists_of(http, query, ALBUMS).await?));
+    }
+    web(http, false).await?;
+    let (own, community) = tokio::join!(lists_of(http, query, PLAYLISTS), lists_of(http, query, COMMUNITY));
+    let mut all = match (own, community) {
+        (Err(e), Err(_)) => return Err(e),
+        (own, community) => {
+            let mut all = own.unwrap_or_default();
+            all.extend(community.unwrap_or_default());
+            all
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|v| seen.insert(v["id"].as_str().unwrap_or_default().to_owned()));
+    Ok(Value::Array(all))
+}
+
+async fn lists_of(http: &reqwest::Client, query: &str, params: &str) -> anyhow::Result<Vec<Value>> {
+    let resp = post(http, "search", json!({"query": query, "params": params})).await?;
+    Ok(rows(&resp).filter_map(list_row).collect())
+}
+
+/// An album's row (its page's id) or a playlist's (without the "VL" of its page's).
+fn list_row(r: &Value) -> Option<Value> {
+    let mut row = artist_row(r)?;
+    let id = row["id"].as_str()?;
+    let id = id.strip_prefix("VL").or_else(|| id.starts_with("MPRE").then_some(id))?.to_owned();
+    row["id"] = id.into();
+    Some(row)
+}
+
+/// A row that opens a page: an artist, album or playlist.
+pub fn artist_row(r: &Value) -> Option<Value> {
     let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
     let join = |i: usize| r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array().map(|runs| runs.iter().filter_map(|x| x["text"].as_str()).collect::<String>()).unwrap_or_default();
     let thumb = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or_default();

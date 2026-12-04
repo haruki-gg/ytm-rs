@@ -17,7 +17,14 @@ fun Song.isList() = id.length != 11
 /** A playlist downloaded to this phone, with the songs that made it. */
 data class SavedList(val list: Song, val songs: List<Song>)
 
-/** What is kept on this phone only: shortcuts, downloads and what not to recommend. */
+/** A song that played, and when; [at] is 0 for those from before the history kept times. */
+data class Played(val song: Song, val at: Long)
+
+private const val HISTORY_LIMIT = 500
+/** The same song again within this is the same listen (paused and resumed). */
+private const val SAME_LISTEN_MS = 30 * 60_000L
+
+/** What is kept on this phone only: shortcuts, downloads, history and what not to recommend. */
 object Store {
     private var prefs: SharedPreferences? = null
     var pins by mutableStateOf(emptyList<Song>())
@@ -28,6 +35,9 @@ object Store {
         private set
     /** The songs played lately, newest first: the seeds for "Porque escuchaste…". */
     var recent by mutableStateOf(emptyList<Song>())
+        private set
+    /** Everything played on this phone, newest first. */
+    var history by mutableStateOf(emptyList<Played>())
         private set
     /** Songs liked from this app, newest first, until YouTube's own list shows them. */
     var likedLocal by mutableStateOf(emptyList<Song>())
@@ -60,6 +70,17 @@ object Store {
             }
         }.getOrDefault(emptyList())
         recent = songs(p.getString("recent", null))
+        history = if (p.contains("history")) {
+            runCatching {
+                val a = JSONArray(p.getString("history", "[]"))
+                List(a.length()) {
+                    val o = a.getJSONObject(it)
+                    Played(Song(o.getString("id"), o.getString("title"), o.getString("subtitle"), o.getString("thumbnail")), o.getLong("at"))
+                }
+            }.getOrDefault(emptyList())
+        } else {
+            recent.map { Played(it, 0L) }
+        }
         likedLocal = songs(p.getString("likes", null))
         unlikedLocal = p.getStringSet("unliked", emptySet()).orEmpty().toSet()
         hiddenSongs = p.getStringSet("hiddenSongs", emptySet()).orEmpty().toSet()
@@ -114,9 +135,51 @@ object Store {
     fun keeps(id: String) = downloads.any { it.id == id } || savedLists.any { l -> l.songs.any { it.id == id } }
 
     fun played(song: Song) {
-        if (song.id.isEmpty() || recent.firstOrNull()?.id == song.id) return
-        recent = (listOf(song.copy(setId = null)) + recent.filter { it.id != song.id }).take(40)
-        prefs?.edit()?.putString("recent", json(recent))?.apply()
+        if (song.id.isEmpty()) return
+        val clean = song.copy(setId = null)
+        if (recent.firstOrNull()?.id != song.id) {
+            recent = (listOf(clean) + recent.filter { it.id != song.id }).take(40)
+            prefs?.edit()?.putString("recent", json(recent))?.apply()
+        }
+        val now = System.currentTimeMillis()
+        val last = history.firstOrNull()
+        if (last != null && last.song.id == song.id && now - last.at < SAME_LISTEN_MS) return
+        history = (listOf(Played(clean, now)) + history).take(HISTORY_LIMIT)
+        writeHistory()
+    }
+
+    private fun writeHistory() {
+        val a = JSONArray(
+            history.map {
+                JSONObject().put("id", it.song.id).put("title", it.song.title).put("subtitle", it.song.subtitle)
+                    .put("thumbnail", it.song.thumbnail).put("at", it.at)
+            },
+        )
+        prefs?.edit()?.putString("history", a.toString())?.apply()
+    }
+
+    fun forgetPlayed(entry: Played) {
+        history = history.filter { it !== entry }
+        writeHistory()
+        // Gone from the history altogether: it no longer seeds recommendations either.
+        if (history.none { it.song.id == entry.song.id }) {
+            recent = recent.filter { it.id != entry.song.id }
+            prefs?.edit()?.putString("recent", json(recent))?.apply()
+        }
+    }
+
+    fun clearHistory() {
+        history = emptyList()
+        recent = emptyList()
+        writeHistory()
+        prefs?.edit()?.remove("recent")?.apply()
+    }
+
+    /** A playlist that is a shortcut got a new name. */
+    fun renamePin(id: String, title: String) {
+        if (!pinned(id)) return
+        pins = pins.map { if (it.id == id) it.copy(title = title) else it }
+        prefs?.edit()?.putString("pins", json(pins))?.apply()
     }
 
     private fun writeLikes() {

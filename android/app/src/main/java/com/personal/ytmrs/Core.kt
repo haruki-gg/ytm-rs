@@ -17,7 +17,20 @@ data class HomePage(val chips: List<Chip>, val sections: List<Section>)
 /** What the search box shows for the words typed so far. */
 data class Results(val suggestions: List<String>, val artists: List<Song>, val songs: List<Song>)
 
-data class Artist(val name: String, val listeners: String, val thumbnail: String, val songs: List<Song>, val allSongs: String?, val sections: List<Section>)
+data class Artist(
+    val name: String,
+    val listeners: String,
+    val thumbnail: String,
+    val songs: List<Song>,
+    val allSongs: String?,
+    val sections: List<Section>,
+    /** What following them needs; null when YouTube offers no such button. */
+    val channelId: String?,
+    val subscribed: Boolean,
+)
+
+/** A playlist's or album's songs; [owned] when it can be edited, [saveId] is what saving it needs. */
+data class PageInfo(val songs: List<Song>, val owned: Boolean, val saveId: String?)
 
 /** An artist's or album's page. */
 data class Link(val id: String, val name: String)
@@ -90,8 +103,28 @@ object Core {
             parse(a.getJSONArray("songs")),
             if (a.isNull("allSongs")) null else a.getString("allSongs"),
             sections(a.getJSONArray("sections")),
+            if (a.isNull("channelId")) null else a.getString("channelId"),
+            a.optBoolean("subscribed"),
         )
     }
+
+    /** One playlist or album, with what can be done with it. */
+    fun page(id: String): PageInfo {
+        val a = signed(JSONObject().put("id", id))
+        return PageInfo(parse(a.getJSONArray("items")), a.optBoolean("owned"), if (a.isNull("saveId")) null else a.getString("saveId"))
+    }
+
+    /** Albums for the words typed, or with [albums] false, playlists. */
+    fun find(words: String, albums: Boolean): List<Song> {
+        return parse(unwrap(library(JSONObject().put("find", words).put("albums", albums).toString())).getJSONArray("ok"))
+    }
+
+    fun savedAlbums(): List<Song> = parse(signed(JSONObject().put("library", "albums")).getJSONArray("items"))
+
+    fun savedArtists(): List<Song> = parse(signed(JSONObject().put("library", "artists")).getJSONArray("items"))
+
+    /** What the account played lately on YouTube Music. */
+    fun accountHistory(): List<Song> = parse(signed(JSONObject().put("history", true)).getJSONArray("items"))
 
     private fun signed(request: JSONObject): JSONObject {
         val answer = unwrap(library(request.put("cookie", Account.cookie() ?: "").toString())).getJSONObject("ok")
@@ -105,7 +138,11 @@ object Core {
         return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"), if (a.isNull("unsave")) null else a.getString("unsave"))
     }
 
-    /** `like`, `unlike`, `save`/`unsave` (with the library token), `add` (with a playlist's id) or `remove` (with its id and [setId]). */
+    /**
+     * `like`, `unlike`, `save`/`unsave` (with the library token), `add` (with a playlist's id) or `remove` (with its id and [setId]).
+     * With a list's id: `saveList`, `unsaveList`, `rename` (to [target]), `privacy` (to [target]) or `delete`.
+     * With an artist's channel id: `follow` or `unfollow`.
+     */
     fun change(kind: String, id: String, target: String = "", setId: String = "") {
         signed(JSONObject().put("song", id).put("change", kind).put("target", target).put("setId", setId))
     }

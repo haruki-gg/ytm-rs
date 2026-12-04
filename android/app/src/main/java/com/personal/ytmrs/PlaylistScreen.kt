@@ -63,6 +63,16 @@ private fun RoundButton(size: Dp, color: Color, enabled: Boolean = true, onClick
     ) { content() }
 }
 
+/** What the account can do with the list: [saved] is null when it cannot be saved. */
+class ListManage(
+    val saved: Boolean?,
+    val onSave: () -> Unit,
+    val owned: Boolean,
+    val onRename: () -> Unit,
+    val onPrivacy: () -> Unit,
+    val onDelete: () -> Unit,
+)
+
 /**
  * A playlist's or album's page: cover and count over a tinted top, play and shuffle,
  * the list's own options behind the three dots, and its songs.
@@ -81,6 +91,7 @@ fun PlaylistPage(
     onRemoved: (Song) -> Unit,
     /** Opened from the downloads: nothing to refresh, and no playlist to edit. */
     offline: Boolean = false,
+    manage: ListManage? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,6 +147,11 @@ fun PlaylistPage(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Volver") }
                     Spacer(Modifier.weight(1f))
+                    if (manage != null && manage.saved != null) {
+                        IconButton(onClick = manage.onSave) {
+                            Icon(if (manage.saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (manage.saved) "Quitar de la biblioteca" else "Guardar en la biblioteca")
+                        }
+                    }
                     IconButton(onClick = { onEnqueue(shown, true) }, enabled = ready) { Icon(Icons.Filled.FastForward, "Reproducir a continuación") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Opciones") }
                 }
@@ -218,6 +234,28 @@ fun PlaylistPage(
             HorizontalDivider(Modifier.padding(top = 8.dp))
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 val any = all.isNotEmpty()
+                if (manage != null) {
+                    manage.saved?.let { kept ->
+                        Option(if (kept) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (kept) "Quitar de la biblioteca" else "Guardar en la biblioteca") {
+                            menu = false
+                            manage.onSave()
+                        }
+                    }
+                    if (manage.owned) {
+                        Option(Icons.Filled.Edit, "Cambiar nombre") {
+                            menu = false
+                            manage.onRename()
+                        }
+                        Option(Icons.Filled.Lock, "Privacidad") {
+                            menu = false
+                            manage.onPrivacy()
+                        }
+                        Option(Icons.Filled.DeleteForever, "Eliminar playlist") {
+                            menu = false
+                            manage.onDelete()
+                        }
+                    }
+                }
                 Option(Icons.Filled.Sort, if (sorted) "Orden original" else "Ordenar por título", any) {
                     sorted = !sorted
                     menu = false

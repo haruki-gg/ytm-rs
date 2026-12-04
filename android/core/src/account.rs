@@ -14,6 +14,7 @@ use crate::search::{self, UA};
 const ORIGIN: &str = "https://music.youtube.com";
 const ACCOUNTS: &str = "https://accounts.youtube.com";
 const PLAYLISTS: &str = "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D";
+const ALBUMS: &str = "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D";
 const EXPIRED: &str = "Tu sesión venció: cierra sesión y vuelve a entrar";
 /// How often fresh cookies are asked for, and the account's details read again.
 const MAX_AGE: Duration = Duration::from_secs(10 * 60);
@@ -166,16 +167,19 @@ fn next_token(shelf: &Value, items: &Value) -> Option<String> {
 
 fn card(item: &Value) -> Option<Value> {
     let r = &item["musicTwoRowItemRenderer"];
-    let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?.strip_prefix("VL")?;
+    let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
+    // A playlist's page is "VL" and its id; an album's is named by its own.
+    let id = id.strip_prefix("VL").or_else(|| id.starts_with("MPRE").then_some(id))?;
     let text = |v: &Value| list(&v["runs"]).iter().filter_map(|x| x["text"].as_str()).collect::<String>();
     let thumb = list(&r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
     Some(json!({"id": id, "title": text(&r["title"]), "subtitle": text(&r["subtitle"]), "thumbnail": thumb}))
 }
 
-pub async fn playlists(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+/// The library's playlists, or with `albums` the albums saved to it.
+pub async fn playlists(http: &reqwest::Client, cookie: &str, albums: bool) -> anyhow::Result<Value> {
     anyhow::ensure!(get(cookie, "SAPISID").is_some(), EXPIRED);
     let mut session = Session::open(http, cookie).await?;
-    let v = session.browse(http, json!({"continuation": PLAYLISTS})).await?;
+    let v = session.browse(http, json!({"continuation": if albums { ALBUMS } else { PLAYLISTS }})).await?;
     let mut found = Vec::new();
     let mut token = None;
     for section in list(&v["continuationContents"]["sectionListContinuation"]["contents"]) {
@@ -195,6 +199,58 @@ pub async fn playlists(http: &reqwest::Client, cookie: &str) -> anyhow::Result<V
     Ok(json!({"items": found, "cookies": session.replaced}))
 }
 
+/// The artists the account follows, as Library > Artists lists them.
+pub async fn artists(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), EXPIRED);
+    let mut session = Session::open(http, cookie).await?;
+    let v = session.browse(http, json!({"browseId": "FEmusic_library_corpus_artists"})).await?;
+    let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    let row = |i: &Value| {
+        let mut a = search::artist_row(&i["musicResponsiveListItemRenderer"])?;
+        // "MPLA" and the channel's id is the artist inside the library: their own page opens.
+        let id = a["id"].as_str()?;
+        let id = id.strip_prefix("MPLA").unwrap_or(id).to_owned();
+        a["id"] = id.into();
+        Some(a)
+    };
+    let mut found = Vec::new();
+    let mut token = None;
+    // None followed: a message stands where the list would.
+    if let Some(shelf) = list(sections).iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) {
+        found.extend(list(&shelf["contents"]).iter().filter_map(row));
+        token = next_token(shelf, &shelf["contents"]);
+    }
+    for _ in 0..MAX_PAGES {
+        let Some(t) = token.take() else { break };
+        let v = session.browse(http, json!({"continuation": t})).await?;
+        let appended = &v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"];
+        let more = &v["continuationContents"]["musicShelfContinuation"];
+        let items = if appended.is_array() { appended } else { &more["contents"] };
+        let before = found.len();
+        found.extend(list(items).iter().filter_map(row));
+        if found.len() == before {
+            break;
+        }
+        token = next_token(more, items);
+    }
+    Ok(json!({"items": found, "cookies": session.replaced}))
+}
+
+/// What the account played lately on YouTube Music, newest first, each song once.
+pub async fn history(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), EXPIRED);
+    let mut session = Session::open(http, cookie).await?;
+    let v = session.browse(http, json!({"browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D"})).await?;
+    let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    let mut seen = std::collections::HashSet::new();
+    let found: Vec<Value> = list(sections)
+        .iter()
+        .flat_map(|s| songs(&s["musicShelfRenderer"]["contents"]))
+        .filter(|s| seen.insert(s["id"].as_str().unwrap_or_default().to_owned()))
+        .collect();
+    Ok(json!({"items": found, "cookies": session.replaced}))
+}
+
 fn songs(items: &Value) -> impl Iterator<Item = Value> {
     list(items).iter().filter_map(|i| search::song(&i["musicResponsiveListItemRenderer"]))
 }
@@ -204,6 +260,25 @@ pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow:
     // An album's page is named by its own id; a playlist's is "VL" and its id.
     let browse = if id.starts_with("MPRE") { id.to_owned() } else { format!("VL{id}") };
     let v = session.browse(http, json!({"browseId": browse})).await?;
+    let two = &v["contents"]["twoColumnBrowseResultsRenderer"];
+    // Your own playlists have the editable header.
+    let head = &two["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0];
+    let owned = !head["musicEditablePlaylistDetailHeaderRenderer"].is_null();
+    let head = if owned { &head["musicEditablePlaylistDetailHeaderRenderer"]["header"]["musicResponsiveHeaderRenderer"] } else { &head["musicResponsiveHeaderRenderer"] };
+    // The id that saving it to the library needs: an album's is its playlist's, on the play button.
+    let save_id = if id.starts_with("MPRE") {
+        list(&head["buttons"]).iter().find_map(|b| {
+            let play = &b["musicPlayButtonRenderer"]["playNavigationEndpoint"];
+            [&play["watchPlaylistEndpoint"], &play["watchEndpoint"], &b["downloadButtonRenderer"]["command"]["offlinePlaylistEndpoint"]]
+                .iter()
+                .find_map(|e| e["playlistId"].as_str())
+                .map(str::to_owned)
+        })
+    } else {
+        Some(id.to_owned())
+    };
+    // An album's rows name no artist when it is the album's own.
+    let by = if id.starts_with("MPRE") { runs_text(&head["straplineTextOne"]) } else { String::new() };
     let section = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"][0];
     let shelf = if section["musicPlaylistShelfRenderer"].is_null() { &section["musicShelfRenderer"] } else { &section["musicPlaylistShelfRenderer"] };
     let mut found: Vec<Value> = songs(&shelf["contents"]).collect();
@@ -222,7 +297,14 @@ pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow:
         }
         token = next_token(more, items);
     }
-    Ok(json!({"items": found, "cookies": session.replaced}))
+    if !by.is_empty() {
+        for song in &mut found {
+            if song["subtitle"].as_str().is_none_or(str::is_empty) {
+                song["subtitle"] = by.clone().into();
+            }
+        }
+    }
+    Ok(json!({"items": found, "owned": owned, "saveId": save_id, "cookies": session.replaced}))
 }
 
 fn runs_text(v: &Value) -> String {
@@ -303,7 +385,10 @@ pub async fn artist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::R
     // The list of all their songs, which the top ones' title links to.
     let all = top.and_then(|s| s["title"]["runs"][0]["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()).and_then(|b| b.strip_prefix("VL"));
     let sections: Vec<Value> = list(page).iter().filter_map(shelf).collect();
+    let button = &header["subscriptionButton"]["subscribeButtonRenderer"];
     Ok(json!({
+        "channelId": button["channelId"].as_str(),
+        "subscribed": button["subscribed"].as_bool() == Some(true),
         "name": runs_text(&header["title"]),
         "listeners": runs_text(&header["monthlyListenerCount"]),
         "thumbnail": thumb,
@@ -377,6 +462,8 @@ pub async fn create_playlist(http: &reqwest::Client, cookie: &str, title: &str, 
 
 /// A change to the account: `like`, `unlike`, `save` or `unsave` (a library token), `add` (to a
 /// playlist) or `remove` (from the playlist `target`, by the song's `set_id` in it).
+/// Of whole lists, where `id` is the playlist's: `saveList`, `unsaveList`, `rename` (to `target`),
+/// `privacy` (to `target`) and `delete`. `follow` and `unfollow` take an artist's channel id.
 pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, target: &str, set_id: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(get(cookie, "SAPISID").is_some(), "Inicia sesión en Biblioteca para usar esta opción");
     let mut session = Session::open(http, cookie).await?;
@@ -386,6 +473,14 @@ pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, 
         "save" | "unsave" => ("feedback", json!({"feedbackTokens": [target]})),
         "remove" => ("browse/edit_playlist", json!({"playlistId": target, "actions": [{"action": "ACTION_REMOVE_VIDEO", "removedVideoId": id, "setVideoId": set_id}]})),
         "add" => ("browse/edit_playlist", json!({"playlistId": target, "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": id}]})),
+        "saveList" => ("like/like", json!({"target": {"playlistId": id}})),
+        "unsaveList" => ("like/removelike", json!({"target": {"playlistId": id}})),
+        // Only the name: the description stays as it is.
+        "rename" => ("browse/edit_playlist", json!({"playlistId": id, "actions": [{"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": target}]})),
+        "privacy" => ("browse/edit_playlist", json!({"playlistId": id, "actions": [{"action": "ACTION_SET_PLAYLIST_PRIVACY", "playlistPrivacy": target}]})),
+        "delete" => ("playlist/delete", json!({"playlistId": id})),
+        "follow" => ("subscription/subscribe", json!({"channelIds": [id]})),
+        "unfollow" => ("subscription/unsubscribe", json!({"channelIds": [id]})),
         _ => anyhow::bail!("unknown change"),
     };
     let v = session.call(http, endpoint, body).await?;

@@ -5,10 +5,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,27 +24,38 @@ import kotlinx.coroutines.withContext
 
 private val LIKED = Song("LM", "Canciones que te gustan", "Playlist automática", "")
 
-/** Kept while the other tab is shown. */
+private const val PLAYLISTS = 0
+private const val ALBUMS = 1
+private const val ARTISTS = 2
+private val TABS = listOf("Playlists", "Álbumes", "Artistas")
+
+/** Kept while another tab is shown. */
 class LibraryState {
     var signedIn by mutableStateOf(Account.signedIn())
-    var playlists by mutableStateOf<List<Song>?>(null)
-    var open by mutableStateOf<Song?>(null)
-    var songs by mutableStateOf<List<Song>?>(null)
+    var tab by mutableIntStateOf(PLAYLISTS)
+    /** What each tab has read so far. */
+    var rows by mutableStateOf(emptyMap<Int, List<Song>>())
+    var byName by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
     var importing by mutableStateOf(false)
+    var history by mutableStateOf(false)
+    val list = OpenList()
+    val artist = ArtistState()
     var knownVersion = 0
 
     fun reset() {
-        playlists = null
-        open = null
-        songs = null
+        rows = emptyMap()
+        list.close()
+        artist.close()
         error = null
+        SavedLibrary.clear()
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
+fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit, onRadio: (List<Song>, Int) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -56,10 +68,15 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         SpotifyScreen(onBack = { state.importing = false })
         return
     }
+    if (state.history) {
+        BackHandler { state.history = false }
+        HistoryScreen(canPlay, onRadio, onBack = { state.history = false })
+        return
+    }
 
     if (!state.signedIn) {
         Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text("Entra con tu cuenta para ver tus me gusta y tus playlists.", textAlign = TextAlign.Center)
+            Text("Entra con tu cuenta para ver tus me gusta, playlists, álbumes y artistas.", textAlign = TextAlign.Center)
             Button(onClick = { login.launch(Intent(context, LoginActivity::class.java)) }, modifier = Modifier.padding(top = 16.dp)) {
                 Text("Iniciar sesión con Google")
             }
@@ -68,23 +85,33 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         return
     }
 
-    val open = state.open
-    LaunchedEffect(open?.id, state.attempt, LibraryEvents.version) {
-        if (open == null && state.knownVersion != LibraryEvents.version) {
-            // A playlist was made somewhere else: read the list again.
+    if (state.artist.id != null) {
+        ArtistScreen(state.artist, canPlay, onPlay, onEnqueue, onRadio)
+        return
+    }
+    if (state.list.list != null) {
+        ListScreen(state.list, canPlay, onPlay, onEnqueue)
+        return
+    }
+
+    val tab = state.tab
+    LaunchedEffect(tab, state.attempt, LibraryEvents.version) {
+        if (state.knownVersion != LibraryEvents.version) {
+            // Something in the library changed somewhere else: read it again.
             state.knownVersion = LibraryEvents.version
-            state.playlists = null
+            state.rows = emptyMap()
         }
-        if (if (open == null) state.playlists != null else state.songs != null) return@LaunchedEffect
+        if (state.rows[tab] != null) return@LaunchedEffect
         state.error = null
         try {
-            val found = withContext(Dispatchers.IO) { Core.account(open?.id) }
-            if (open == null) {
-                state.playlists = listOf(LIKED) + found.filter { it.id != LIKED.id }
-            } else {
-                if (open.id == LIKED.id) Store.syncLikes(found)
-                state.songs = found
+            val found = withContext(Dispatchers.IO) {
+                when (tab) {
+                    ALBUMS -> Core.savedAlbums()
+                    ARTISTS -> Core.savedArtists()
+                    else -> listOf(LIKED) + Core.account().filter { it.id != LIKED.id }
+                }
             }
+            state.rows = state.rows + (tab to found)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -92,64 +119,43 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         }
     }
 
-    fun close() {
-        state.open = null
-        state.songs = null
-        state.error = null
-    }
-    if (open != null) {
-        BackHandler { close() }
-        PlaylistPage(
-            list = open,
-            songs = if (open.id == LIKED.id) state.songs?.let { Store.likedView(it) } else state.songs,
-            error = state.error,
-            canPlay = canPlay,
-            onPlay = onPlay,
-            onEnqueue = onEnqueue,
-            onBack = { close() },
-            onRefresh = {
-                state.songs = null
-                state.attempt++
-            },
-            onRemoved = { gone -> state.songs = state.songs?.filter { it !== gone } },
-        )
-        return
-    }
-
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (open != null) TextButton(onClick = { close() }) { Text("‹ Volver") }
-            Text(open?.title ?: "Tu biblioteca", Modifier.weight(1f).padding(8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            Text("Tu biblioteca", Modifier.weight(1f).padding(8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = {
-                if (open == null) state.playlists = null else state.songs = null
+                state.rows = state.rows - tab
+                SavedLibrary.clear()
                 state.attempt++
             }) { Text("Actualizar") }
-            if (open == null) {
-                TextButton(onClick = {
-                    scope.launch {
-                        Account.signOut {
-                            state.reset()
-                            state.signedIn = false
-                        }
+            TextButton(onClick = {
+                scope.launch {
+                    Account.signOut {
+                        state.reset()
+                        state.signedIn = false
                     }
-                }) { Text("Salir") }
-            }
+                }
+            }) { Text("Salir") }
         }
-        if (open == null) Extras(state)
-        val rows = if (open == null) state.playlists else state.songs
+        Extras(state)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TABS.forEachIndexed { i, name ->
+                FilterChip(selected = tab == i, onClick = { state.error = null; state.tab = i }, label = { Text(name) })
+            }
+            FilterChip(selected = state.byName, onClick = { state.byName = !state.byName }, label = { Text("A–Z") })
+        }
+        val found = state.rows[tab]
+        // Liked songs stay first however the rest is ordered.
+        val rows = found?.let { all -> if (state.byName) all.sortedWith(compareBy<Song> { it.id != LIKED.id }.thenBy { it.title.lowercase() }) else all }
         val error = state.error
         if (error != null) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         if (rows == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (rows?.isEmpty() == true) Text("No hay canciones", Modifier.padding(16.dp))
+        if (rows?.isEmpty() == true) {
+            Text(if (tab == ALBUMS) "Aún no has guardado álbumes" else "Aún no sigues artistas", Modifier.padding(16.dp))
+        }
         LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(rows.orEmpty()) { i, row ->
-                SongRow(row, enabled = open == null || canPlay, menu = open != null) {
-                    if (open == null) {
-                        state.songs = null
-                        state.open = row
-                    } else {
-                        onPlay(rows.orEmpty(), i)
-                    }
+            items(rows.orEmpty()) { row ->
+                PageRow(row, round = tab == ARTISTS) {
+                    if (tab == ARTISTS) state.artist.open(row.id) else state.list.open(row)
                 }
             }
         }
@@ -168,6 +174,7 @@ private fun Extras(state: LibraryState) {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { Core.createPlaylist(title, emptyList()) }
+                    SavedLibrary.clear()
                     LibraryEvents.bump()
                     Toast.makeText(context.applicationContext, "Playlist creada: $title", Toast.LENGTH_SHORT).show()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -178,7 +185,8 @@ private fun Extras(state: LibraryState) {
             }
         }
     }
-    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { state.history = true }) { Text("Historial") }
         if (state.signedIn) TextButton(onClick = { naming = true }) { Text("Nueva playlist") }
         TextButton(onClick = { state.importing = true }) { Text("Importar de Spotify") }
         if (Store.hiddenSongs.isNotEmpty() || Store.hiddenArtists.isNotEmpty()) {

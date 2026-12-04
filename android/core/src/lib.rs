@@ -89,6 +89,8 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_spotify<'l>(mut env: JNIEnv<
 }
 
 /// `request`: {"cookie": "..."} for the library's playlists, plus "id" for one's songs.
+/// "library": "albums" or "artists" reads those instead, "history": true what was played,
+/// and "find": words (with "albums": true or false) searches albums or playlists.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, request: JString<'l>) -> jstring {
     reply(&mut env, request, |text| {
@@ -96,6 +98,20 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         let cookie = request["cookie"].as_str().unwrap_or_default();
         if let Some(query) = request["live"].as_str() {
             return runtime().block_on(search::live(http(), query));
+        }
+        if let Some(query) = request["find"].as_str() {
+            return runtime().block_on(search::lists(http(), query, request["albums"].as_bool() == Some(true)));
+        }
+        if request["history"].as_bool() == Some(true) {
+            return runtime().block_on(account::history(http(), cookie));
+        }
+        if let Some(kind) = request["library"].as_str() {
+            return runtime().block_on(async {
+                match kind {
+                    "artists" => account::artists(http(), cookie).await,
+                    _ => account::playlists(http(), cookie, kind == "albums").await,
+                }
+            });
         }
         if let Some(id) = request["artist"].as_str() {
             return runtime().block_on(account::artist(http(), cookie, id));
@@ -117,7 +133,7 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         }
         match request["id"].as_str() {
             Some(id) => runtime().block_on(account::playlist(http(), cookie, id)),
-            None => runtime().block_on(account::playlists(http(), cookie)),
+            None => runtime().block_on(account::playlists(http(), cookie, false)),
         }
     })
 }

@@ -1,4 +1,4 @@
-# ytm-rs para Android (versión 2.3)
+# ytm-rs para Android (versión 2.4)
 
 Buscar, reproducir (también en segundo plano), biblioteca con me gusta y playlists, descargas,
 radio, letras e importación desde Spotify.
@@ -16,6 +16,16 @@ radio, letras e importación desde Spotify.
 Si falla, abre el paso en rojo y copia el error.
 
 La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
+
+## Novedades de la 2.4
+- **Búsqueda de álbumes, playlists y artistas**: al escribir aparecen los filtros Todo, Álbumes,
+  Playlists y Artistas.
+- **Biblioteca**: pestañas de playlists, álbumes guardados y artistas que sigues, con orden A–Z.
+- **Gestión**: guardar o quitar álbumes y playlists, seguir artistas y, en tus propias playlists,
+  cambiar el nombre y la privacidad o eliminarlas.
+- **Historial** (Biblioteca › Historial): lo escuchado en este teléfono, por día, hasta 500
+  entradas, y aparte el historial de tu cuenta de YouTube Music (solo lectura).
+- Corregido el error de compilación: `SpotifyCallbackActivity.kt` queda vacío (se puede borrar).
 
 ## Novedades de la 2.3
 - **Editar la fila**: en la vista Cola del reproductor, cada canción tiene botones para subirla,
