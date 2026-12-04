@@ -15,8 +15,11 @@ log = "0.4"
 android_logger = "0.14"
 # rustls: no OpenSSL to build for Android.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "json"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
+# Spotify's web-player token is a TOTP (spotify.rs).
+hmac = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 
 [profile.release]

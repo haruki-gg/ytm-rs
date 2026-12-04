@@ -58,8 +58,24 @@ object SpotifyImport {
 
     // ---------------------------------------------------------------- reading Spotify
 
-    /** A public playlist or album from its link. Spotify's public page lists only its first songs. */
+    /**
+     * A playlist from its link, whole, as the web player reads it. If that fails, the public page's
+     * first songs are still read. Blocks.
+     */
     fun fromLink(text: String): Source {
+        try {
+            return SpotifyAuth.link(text)
+        } catch (first: Exception) {
+            try {
+                return fromEmbed(text)
+            } catch (e: Exception) {
+                throw first
+            }
+        }
+    }
+
+    /** A public playlist or album from the embedded page, which lists only its first songs. */
+    private fun fromEmbed(text: String): Source {
         val match = Regex("(playlist|album)[/:]([A-Za-z0-9]{10,})").find(text)
             ?: throw IOException("No es un enlace de playlist o álbum de Spotify")
         val (kind, id) = match.destructured

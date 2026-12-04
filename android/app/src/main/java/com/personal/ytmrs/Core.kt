@@ -26,6 +26,11 @@ data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, va
 
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
+/** One of the person's Spotify lists: Liked Songs when [liked], else a playlist. [count] is -1 when unknown. */
+data class SpotifyEntry(val id: String, val name: String, val owner: String, val count: Int, val liked: Boolean)
+
+data class SpotifyAccount(val name: String, val library: List<SpotifyEntry>)
+
 /** The Rust library. Its calls block: never use them on the main thread. */
 object Core {
     init {
@@ -123,6 +128,41 @@ object Core {
             Song(s.getString("id"), s.getString("title"), s.getString("subtitle"), s.getString("thumbnail"), if (s.isNull("setId")) null else s.getString("setId"))
         }
     }
+
+    // ---------------------------------------------------------------- Spotify, as its web player reads it
+
+    private external fun spotify(request: String): String
+
+    /** [spDc] is the cookie of a signed-in Spotify session, or null to read public playlists only. */
+    private fun spotifyCall(op: String, spDc: String?, dir: String, extra: JSONObject.() -> Unit = {}): JSONObject {
+        val request = JSONObject().put("op", op).put("dir", dir)
+        if (spDc != null) request.put("sp_dc", spDc)
+        request.extra()
+        return unwrap(spotify(request.toString())).getJSONObject("ok")
+    }
+
+    private fun source(a: JSONObject, favorites: Boolean = false): Source {
+        val t = a.getJSONArray("tracks")
+        return Source(a.getString("name"), List(t.length()) { Track(t.getJSONObject(it).getString("title"), t.getJSONObject(it).getString("artist")) }, favorites)
+    }
+
+    fun spotifyAccount(spDc: String, dir: String): SpotifyAccount {
+        val a = spotifyCall("account", spDc, dir)
+        val lib = a.getJSONArray("library")
+        return SpotifyAccount(
+            a.optString("name"),
+            List(lib.length()) {
+                val o = lib.getJSONObject(it)
+                SpotifyEntry(o.getString("id"), o.getString("name"), o.optString("owner"), if (o.isNull("count")) -1 else o.getInt("count"), o.getBoolean("liked"))
+            },
+        )
+    }
+
+    fun spotifyLiked(spDc: String, dir: String): Source = source(spotifyCall("liked", spDc, dir), favorites = true)
+
+    fun spotifyPlaylist(id: String, spDc: String?, dir: String): Source = source(spotifyCall("playlist", spDc, dir) { put("id", id) })
+
+    fun spotifyLink(link: String, spDc: String?, dir: String): Source = source(spotifyCall("link", spDc, dir) { put("link", link) })
 
     fun resolve(videoId: String): StreamInfo {
         val s = unwrap(stream(videoId)).getJSONObject("ok")

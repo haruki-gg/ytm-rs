@@ -1,5 +1,6 @@
 package com.personal.ytmrs
 
+import android.content.Intent
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +26,8 @@ fun SpotifyScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
-    var clientField by remember { mutableStateOf(SpotifyAuth.clientId) }
     var sources by remember { mutableStateOf(emptyList<Source>()) }
-    var lists by remember { mutableStateOf<List<SpotifyList>?>(null) }
+    var lists by remember { mutableStateOf<List<SpotifyEntry>?>(null) }
     var savedCount by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -35,22 +35,8 @@ fun SpotifyScreen(onBack: () -> Unit) {
     val signedIn = Account.signedIn()
     val connected = SpotifyAuth.connected
 
-    // Spotify's sign-in page sent the person back with a code: it becomes a session.
-    val code = SpotifyAuth.pendingCode
-    LaunchedEffect(code) {
-        if (code == null) return@LaunchedEffect
-        SpotifyAuth.pendingCode = null
-        busy = true
-        error = null
-        try {
-            withContext(Dispatchers.IO) { SpotifyAuth.exchange(code) }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message ?: "No pude iniciar sesión en Spotify"
-        }
-        busy = false
-    }
+    // Spotify's own sign-in page: when it closes signed in, `connected` turns on and the account is read.
+    val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { error = null }
 
     // Signed in: read what the account has.
     LaunchedEffect(connected) {
@@ -61,8 +47,10 @@ fun SpotifyScreen(onBack: () -> Unit) {
         }
         try {
             withContext(Dispatchers.IO) {
-                savedCount = SpotifyAuth.savedTotal()
-                lists = SpotifyAuth.playlists()
+                val account = SpotifyAuth.account()
+                // -1 when Spotify does not say how many.
+                savedCount = account.library.firstOrNull { it.liked }?.count ?: -1
+                lists = account.library.filter { !it.liked }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -95,8 +83,8 @@ fun SpotifyScreen(onBack: () -> Unit) {
         }
     }
 
-    fun favorites(asLiked: Boolean) = ImportEntry("Canciones favoritas de Spotify", savedCount ?: 0, asLiked) { SpotifyAuth.savedTracks() }
-    fun playlist(l: SpotifyList) = ImportEntry(l.name, l.total, false) { SpotifyAuth.playlistTracks(l.id) }
+    fun favorites(asLiked: Boolean) = ImportEntry("Canciones favoritas de Spotify", maxOf(0, savedCount ?: 0), asLiked) { SpotifyAuth.liked().tracks }
+    fun playlist(l: SpotifyEntry) = ImportEntry(l.name, maxOf(0, l.count), false) { SpotifyAuth.playlist(l.id).tracks }
     val canImport = signedIn && !SpotifyImport.running
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -146,34 +134,14 @@ fun SpotifyScreen(onBack: () -> Unit) {
                 Text("Tu cuenta de Spotify", style = MaterialTheme.typography.titleMedium)
                 if (!connected) {
                     Text(
-                        "Inicia sesión para traer tus canciones favoritas y tus playlists.",
+                        "Inicia sesión con tu cuenta de Spotify (gratis o Premium) para traer tus canciones favoritas y tus playlists.",
                         Modifier.padding(top = 4.dp, bottom = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!SpotifyAuth.clientIdIsBuiltIn) {
-                        Text(
-                            "Una sola vez: en developer.spotify.com/dashboard crea una app (hace falta Spotify Premium), " +
-                                "agrega la Redirect URI ${SpotifyAuth.REDIRECT} y, en User Management, el correo de cada cuenta que la vaya a usar. " +
-                                "Pega aquí su Client ID:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        OutlinedTextField(
-                            value = clientField,
-                            onValueChange = { clientField = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            singleLine = true,
-                            placeholder = { Text("Client ID") },
-                        )
-                    }
-                    SpotifyAuth.notice?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
                     Button(
-                        onClick = {
-                            if (!SpotifyAuth.clientIdIsBuiltIn) SpotifyAuth.saveClientId(clientField)
-                            SpotifyAuth.begin(context)
-                        },
-                        enabled = (SpotifyAuth.clientIdIsBuiltIn || clientField.isNotBlank()) && !busy,
+                        onClick = { login.launch(Intent(context, SpotifyLoginActivity::class.java)) },
+                        enabled = !busy,
                         modifier = Modifier.padding(top = 8.dp),
                     ) { Text("Iniciar sesión en Spotify") }
                 } else {
@@ -182,8 +150,8 @@ fun SpotifyScreen(onBack: () -> Unit) {
                         Button(
                             onClick = {
                                 val all = mutableListOf<ImportEntry>()
-                                if ((savedCount ?: 0) > 0) all += favorites(asLiked = true)
-                                lists.orEmpty().filter { it.readable && it.total > 0 }.forEach { all += playlist(it) }
+                                if (savedCount != 0) all += favorites(asLiked = true)
+                                lists.orEmpty().filter { it.count != 0 }.forEach { all += playlist(it) }
                                 SpotifyImport.startMany(all)
                             },
                             enabled = canImport && lists != null,
@@ -207,10 +175,10 @@ fun SpotifyScreen(onBack: () -> Unit) {
                         headlineContent = { Text("Canciones favoritas") },
                         supportingContent = {
                             Column {
-                                Text(if (n == 1) "1 canción" else "$n canciones")
+                                Text(if (n < 0) "Tus canciones favoritas" else if (n == 1) "1 canción" else "$n canciones")
                                 Row {
-                                    TextButton(onClick = { SpotifyImport.startMany(listOf(favorites(true))) }, enabled = canImport && n > 0) { Text("Dar me gusta") }
-                                    TextButton(onClick = { SpotifyImport.startMany(listOf(favorites(false))) }, enabled = canImport && n > 0) { Text("Crear playlist") }
+                                    TextButton(onClick = { SpotifyImport.startMany(listOf(favorites(true))) }, enabled = canImport && n != 0) { Text("Dar me gusta") }
+                                    TextButton(onClick = { SpotifyImport.startMany(listOf(favorites(false))) }, enabled = canImport && n != 0) { Text("Crear playlist") }
                                 }
                             }
                         },
@@ -222,16 +190,12 @@ fun SpotifyScreen(onBack: () -> Unit) {
                     headlineContent = { Text(l.name) },
                     supportingContent = {
                         Column {
-                            Text(if (l.total == 1) "1 canción" else "${l.total} canciones")
-                            if (l.readable) {
-                                TextButton(onClick = { SpotifyImport.startMany(listOf(playlist(l))) }, enabled = canImport && l.total > 0) { Text("Crear playlist") }
-                            } else {
-                                Text(
-                                    "Spotify no deja leer playlists de otras personas: usa su enlace público.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            val detail = listOf(
+                                if (l.count < 0) null else if (l.count == 1) "1 canción" else "${l.count} canciones",
+                                l.owner.ifBlank { null },
+                            ).filterNotNull().joinToString(" • ")
+                            if (detail.isNotEmpty()) Text(detail)
+                            TextButton(onClick = { SpotifyImport.startMany(listOf(playlist(l))) }, enabled = canImport && l.count != 0) { Text("Crear playlist") }
                         }
                     },
                 )
@@ -242,9 +206,9 @@ fun SpotifyScreen(onBack: () -> Unit) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 HorizontalDivider(Modifier.padding(bottom = 16.dp))
-                Text("Enlace de una playlist pública", style = MaterialTheme.typography.titleMedium)
+                Text("Enlace de una playlist", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Spotify solo muestra unas 50 canciones por enlace.",
+                    "Pega el enlace de cualquier playlist pública, sin iniciar sesión.",
                     Modifier.padding(top = 4.dp, bottom = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

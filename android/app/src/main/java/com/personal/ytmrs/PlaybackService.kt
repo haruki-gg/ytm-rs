@@ -1,23 +1,89 @@
 package com.personal.ytmrs
 
+import android.app.PendingIntent
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
+/** After this many songs in a row that fail, playback stops instead of going through the whole queue. */
+private const val MAX_FAILURES = 5
+
+/** How often, while playing, the place in the song is saved. */
+private const val SAVE_EVERY_MS = 15_000L
+
 /** Keeps playing in the background, with the system's media notification. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var failures = 0
+
+    private val save = Runnable { session?.player?.let { QueueMemory.save(this, it) } }
+    private val tick = object : Runnable {
+        override fun run() {
+            save.run()
+            handler.postDelayed(this, SAVE_EVERY_MS)
+        }
+    }
+
+    private val watcher = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            // Saved a moment after the last change, so a burst of them is one write.
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                )
+            ) {
+                handler.removeCallbacks(save)
+                handler.postDelayed(save, 800)
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            handler.removeCallbacks(tick)
+            if (isPlaying) {
+                failures = 0
+                handler.postDelayed(tick, SAVE_EVERY_MS)
+            }
+        }
+
+        /** A song that cannot play does not stop the music: the next one starts. */
+        override fun onPlayerError(error: PlaybackException) {
+            val player = session?.player ?: return
+            // A song that fails to load while only waiting (after a restart) is dealt with when it is played.
+            if (!player.playWhenReady) return
+            val title = player.currentMediaItem?.mediaMetadata?.title ?: "la canción"
+            failures++
+            if (failures > MAX_FAILURES || !player.hasNextMediaItem()) {
+                Toast.makeText(this@PlaybackService, "No se pudo reproducir «$title»", Toast.LENGTH_LONG).show()
+                return
+            }
+            Toast.makeText(this@PlaybackService, "No se pudo reproducir «$title»: sigue la siguiente", Toast.LENGTH_SHORT).show()
+            player.seekToNextMediaItem()
+            player.prepare()
+            player.play()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -35,7 +101,19 @@ class PlaybackService : MediaSessionService() {
             false,
         )
         Autoplay.attach(player)
-        session = MediaSession.Builder(this, player).setCallback(object : MediaSession.Callback {
+        // The queue as it was left; the watcher starts after it so loading it is not saved over itself.
+        QueueMemory.restore(this, player)
+        player.addListener(watcher)
+
+        // Tapping the notification opens the app on the player.
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.OPEN_PLAYER, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_stat_music) })
+        session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(object : MediaSession.Callback {
             // A controller's items arrive without their URI: put it back.
             override fun onAddMediaItems(
                 mediaSession: MediaSession,
@@ -55,8 +133,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        // Before the radio is stopped and the player released: the queue is kept as it is.
+        session?.player?.let { QueueMemory.save(this, it) }
         Autoplay.detach()
         session?.run {
+            player.removeListener(watcher)
             player.release()
             release()
         }

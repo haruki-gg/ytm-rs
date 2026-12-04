@@ -1,6 +1,7 @@
-# ytm-rs para Android (primera etapa)
+# ytm-rs para Android (versión 2.2)
 
-Buscar canciones y reproducirlas sin iniciar sesión, también en segundo plano.
+Buscar, reproducir (también en segundo plano), biblioteca con me gusta y playlists, descargas,
+radio, letras e importación desde Spotify.
 
 ## Cómo obtener el APK
 1. Haz un fork del repositorio en GitHub.
@@ -16,12 +17,25 @@ Si falla, abre el paso en rojo y copia el error.
 
 La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
 
+## Novedades de la 2.2
+- **La fila se recuerda**: al abrir la app sigue la cola, la canción y el segundo donde la dejaste
+  (en pausa), con el aleatorio, la repetición y la radio como estaban.
+- **Una canción que falla ya no detiene la música**: pasa a la siguiente (hasta 5 seguidas).
+- **Tocar la notificación abre la app en el reproductor.** En Android 13 o posterior la app pide
+  permiso para mostrar notificaciones.
+- **Me gusta a la vista** en el reproductor y en el mini reproductor.
+- **Icono propio** (también en versión monocroma para los iconos con tema) y en la notificación.
+- **Spotify sin pasos engorrosos**: solo inicias sesión en la página de Spotify, como en la app de
+  escritorio. Ya no hace falta Premium, ni crear una app de desarrollador, ni pegar un Client ID.
+  Las playlists públicas por enlace se leen completas.
+
 ## Requisitos y límites
 - Android 8.0 o posterior.
-- Con sesión: me gusta y playlists (solo lectura). Sin descargas todavía.
-- La sesión de Google se guarda en el almacenamiento privado de la app.
-- En algunas redes YouTube corta el audio al llegar a 1 MiB; falta el respaldo por HLS.
-- Usa APIs no oficiales de YouTube, que pueden cambiar o ir contra sus términos de uso.
+- La sesión de Google y la de Spotify se guardan en el almacenamiento privado de la app.
+- Spotify: si entras con "Continuar con Google/Facebook/Apple" y la página no lo permite dentro de
+  la app, usa tu correo y contraseña de Spotify (o "iniciar sesión sin contraseña" con código).
+- En algunas redes YouTube corta el audio al llegar a 1 MiB; la app lo evita leyendo por trozos.
+- Usa APIs no oficiales de YouTube y de Spotify, que pueden cambiar o ir contra sus términos de uso.
 
 Licencia: GPL-3.0, igual que el proyecto original.
 

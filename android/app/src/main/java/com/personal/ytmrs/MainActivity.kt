@@ -1,8 +1,15 @@
 package com.personal.ytmrs
 
+import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,8 +39,14 @@ import coil.compose.AsyncImage
 import com.google.common.util.concurrent.ListenableFuture
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Set by the notification: the app opens on the player. */
+        const val OPEN_PLAYER = "open_player"
+    }
+
     private var future: ListenableFuture<MediaController>? = null
     private var controller by mutableStateOf<MediaController?>(null)
+    private var openPlayer by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +54,8 @@ class MainActivity : ComponentActivity() {
         Store.init(this)
         Downloads.init(this)
         SpotifyAuth.init(this)
+        // Only a fresh start: a screen turned sideways keeps the intent that opened it.
+        openPlayer = savedInstanceState == null && intent.getBooleanExtra(OPEN_PLAYER, false)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -51,9 +66,15 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFF0E1214),
                 ),
             ) {
-                Surface(Modifier.fillMaxSize()) { App(controller) }
+                Surface(Modifier.fillMaxSize()) { App(controller, openPlayer) { openPlayer = false } }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(OPEN_PLAYER, false)) openPlayer = true
     }
 
     override fun onStart() {
@@ -86,7 +107,8 @@ fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, from: PlaylistRe
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun App(player: MediaController?) {
+private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: () -> Unit) {
+    val context = LocalContext.current
     val now = rememberPlayerState(player)
     var expanded by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -94,6 +116,22 @@ private fun App(player: MediaController?) {
     val home = remember { HomeState() }
     val search = remember { SearchState() }
     val downloads = remember { DownloadsState() }
+
+    // From the notification: the player opens over whatever was showing.
+    LaunchedEffect(openPlayer) {
+        if (openPlayer) {
+            expanded = true
+            onPlayerOpened()
+        }
+    }
+
+    // Android 13 and later show the playback notification only when allowed.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     // Which songs are liked, so the thumb shows right in every menu.
     LaunchedEffect(Unit) {
@@ -154,7 +192,8 @@ private fun App(player: MediaController?) {
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.weight(1f)) {
-            now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
+            // Only while playing: a song loaded paused after a restart waits quietly for its turn.
+            now.error?.takeIf { now.playing }?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
                 0 -> Home(home, player != null, ::playList, ::enqueueAll, ::playRadio)
                 1 -> SearchScreen(search, player != null, ::playList, ::playRadio)

@@ -130,6 +130,7 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
                 Text(data.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(data.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
+            LikeButton(item.toSong())
             IconButton(onClick = { toggle(player, state.playing) }) {
                 Icon(if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir o pausar")
             }
@@ -240,7 +241,8 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                     TextButton(onClick = { view = if (view == View.Queue) View.Cover else View.Queue }) {
                         Text(if (view == View.Queue) "Carátula" else "Cola")
                     }
-                    MoreButton(Song(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), data.artworkUri?.toString().orEmpty()))
+                    LikeButton(item.toSong())
+                    MoreButton(item.toSong())
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

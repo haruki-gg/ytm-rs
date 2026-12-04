@@ -17,6 +17,7 @@ mod locale {
 
 mod account;
 mod search;
+mod spotify;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
@@ -76,6 +77,15 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_search<'l>(mut env: JNIEnv<'
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_personal_ytmrs_Core_stream<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, video_id: JString<'l>) -> jstring {
     reply(&mut env, video_id, |id| runtime().block_on(stream(&id)))
+}
+
+/// Spotify, read as its web player does: {"op": "account" | "liked" | "playlist" | "link", "sp_dc": "...", "dir": "...", ...}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_personal_ytmrs_Core_spotify<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, request: JString<'l>) -> jstring {
+    reply(&mut env, request, |text| {
+        let request: Value = serde_json::from_str(&text)?;
+        runtime().block_on(spotify::handle(&request))
+    })
 }
 
 /// `request`: {"cookie": "..."} for the library's playlists, plus "id" for one's songs.
