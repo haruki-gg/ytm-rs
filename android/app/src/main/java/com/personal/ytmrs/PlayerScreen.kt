@@ -2,6 +2,7 @@ package com.personal.ytmrs
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,7 +22,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -103,10 +107,24 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
     val item = state.item ?: return
     val data = item.mediaMetadata
     val progress = rememberProgress(player, item.mediaId)
+    // Swiping the song left skips to the next one, right goes back to the previous one.
+    var drag by remember { mutableFloatStateOf(0f) }
+    val reach = with(LocalDensity.current) { 72.dp.toPx() }
     Surface(tonalElevation = 4.dp) {
-      Column {
+      Column(
+        Modifier.pointerInput(player) {
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onDragEnd = {
+                    if (drag < -reach) skipNext(player) else if (drag > reach) skipPrevious(player)
+                    drag = 0f
+                },
+                onDragCancel = { drag = 0f },
+            ) { _, amount -> drag += amount }
+        },
+      ) {
         SeekBar(player, progress, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.offset { IntOffset(drag.roundToInt(), 0) }.fillMaxWidth().clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(data.artworkUri, null, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(data.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)

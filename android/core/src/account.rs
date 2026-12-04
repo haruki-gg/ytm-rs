@@ -357,15 +357,16 @@ pub async fn song_info(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow
     Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "unsave": unsave, "cookies": session.replaced}))
 }
 
-/// A new private playlist holding `ids`. The first hundred go in with it, the rest are added after.
+/// A new private playlist holding `ids` (possibly none). The first hundred go in with it, the rest are added after.
 pub async fn create_playlist(http: &reqwest::Client, cookie: &str, title: &str, ids: &[String]) -> anyhow::Result<Value> {
     anyhow::ensure!(get(cookie, "SAPISID").is_some(), "Inicia sesión en Biblioteca para usar esta opción");
-    anyhow::ensure!(!ids.is_empty(), "No hay canciones que guardar");
     let mut session = Session::open(http, cookie).await?;
     let first = ids.len().min(100);
-    let made = session
-        .call(http, "playlist/create", json!({"title": title, "description": "Importada de Spotify", "privacyStatus": "PRIVATE", "videoIds": &ids[..first]}))
-        .await?;
+    let mut body = json!({"title": title, "description": "", "privacyStatus": "PRIVATE"});
+    if first > 0 {
+        body["videoIds"] = json!(&ids[..first]);
+    }
+    let made = session.call(http, "playlist/create", body).await?;
     let playlist = made["playlistId"].as_str().ok_or_else(|| anyhow::anyhow!("YouTube no creó la playlist"))?.to_owned();
     for chunk in ids[first..].chunks(100) {
         let actions: Vec<Value> = chunk.iter().map(|video| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": video})).collect();

@@ -70,6 +70,7 @@ fun SongSheet(
     var liked by remember(song.id) { mutableStateOf(from?.id == "LM" || Store.isLiked(song.id)) }
     var playlists by remember(song.id) { mutableStateOf<List<Song>?>(null) }
     var picking by remember(song.id) { mutableStateOf(false) }
+    var naming by remember(song.id) { mutableStateOf(false) }
     var busy by remember(song.id) { mutableStateOf(false) }
 
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
@@ -124,6 +125,26 @@ fun SongSheet(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             if (picking) {
                 Option(Icons.Filled.ArrowBack, "Volver") { picking = false }
+                Option(Icons.Filled.Add, "Nueva playlist") { naming = true }
+                if (naming) {
+                    NewPlaylistDialog(onDismiss = { naming = false }) { title ->
+                        naming = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { Core.createPlaylist(title, listOf(song.id)) }
+                                LibraryEvents.bump()
+                                say("Creada “$title” con ${song.title}")
+                                close()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                say(e.message ?: "No se pudo crear la playlist")
+                                busy = false
+                            }
+                        }
+                    }
+                }
                 if (playlists == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 playlists?.forEach { list ->
                     Option(Icons.Filled.QueueMusic, list.title) { change("Guardada en ${list.title}", "add", list.id) { close() } }

@@ -1,6 +1,7 @@
 package com.personal.ytmrs
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +32,7 @@ class LibraryState {
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
     var importing by mutableStateOf(false)
+    var knownVersion = 0
 
     fun reset() {
         playlists = null
@@ -67,7 +69,12 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
     }
 
     val open = state.open
-    LaunchedEffect(open?.id, state.attempt) {
+    LaunchedEffect(open?.id, state.attempt, LibraryEvents.version) {
+        if (open == null && state.knownVersion != LibraryEvents.version) {
+            // A playlist was made somewhere else: read the list again.
+            state.knownVersion = LibraryEvents.version
+            state.playlists = null
+        }
         if (if (open == null) state.playlists != null else state.songs != null) return@LaunchedEffect
         state.error = null
         try {
@@ -152,7 +159,27 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
 /** What lives on the phone, signed in or not. */
 @Composable
 private fun Extras(state: LibraryState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var naming by remember { mutableStateOf(false) }
+    if (naming) {
+        NewPlaylistDialog(onDismiss = { naming = false }) { title ->
+            naming = false
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { Core.createPlaylist(title, emptyList()) }
+                    LibraryEvents.bump()
+                    Toast.makeText(context.applicationContext, "Playlist creada: $title", Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Toast.makeText(context.applicationContext, e.message ?: "No se pudo crear la playlist", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (state.signedIn) TextButton(onClick = { naming = true }) { Text("Nueva playlist") }
         TextButton(onClick = { state.importing = true }) { Text("Importar de Spotify") }
         if (Store.hiddenSongs.isNotEmpty() || Store.hiddenArtists.isNotEmpty()) {
             TextButton(onClick = { Store.showAll() }) { Text("Mostrar ocultos") }
