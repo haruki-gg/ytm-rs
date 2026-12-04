@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Kept while another tab is shown. */
 class DownloadsState {
@@ -64,6 +67,11 @@ fun DownloadsScreen(state: DownloadsState, canPlay: Boolean, onPlay: (List<Song>
     }
 
     var confirm by remember { mutableStateOf<SavedList?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // The audio kept from what was played lately (Cache.kt).
+    var cached by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(Unit) { cached = withContext(Dispatchers.IO) { runCatching { AudioCache.size(context) }.getOrDefault(0L) } }
+    val scope = rememberCoroutineScope()
     val working = Downloads.lists.values.toList()
     val transparent = ListItemDefaults.colors(containerColor = Color.Transparent)
 
@@ -104,6 +112,24 @@ fun DownloadsScreen(state: DownloadsState, canPlay: Boolean, onPlay: (List<Song>
                         leadingContent = { Art("") },
                         colors = transparent,
                         modifier = Modifier.clickable { state.open = SINGLES_LIST },
+                    )
+                }
+            }
+            if (cached > 0) {
+                item {
+                    ListItem(
+                        headlineContent = { Text("Caché de audio") },
+                        supportingContent = { Text("${cached / (1024 * 1024)} MB de canciones escuchadas, para volver a oírlas sin gastar datos") },
+                        leadingContent = { Art("") },
+                        trailingContent = {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { AudioCache.clear(context) }
+                                    cached = withContext(Dispatchers.IO) { runCatching { AudioCache.size(context) }.getOrDefault(0L) }
+                                }
+                            }) { Text("Borrar") }
+                        },
+                        colors = transparent,
                     )
                 }
             }

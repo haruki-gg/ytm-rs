@@ -13,6 +13,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -42,8 +44,25 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** The streams of the next two songs are asked for now, so they start without a wait. */
+    private fun warmNext(player: Player) {
+        val timeline = player.currentTimeline
+        if (!player.playWhenReady || timeline.isEmpty) return
+        val ids = mutableListOf<String>()
+        var at = player.currentMediaItemIndex
+        repeat(2) {
+            if (at == C.INDEX_UNSET) return@repeat
+            at = timeline.getNextWindowIndex(at, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            if (at != C.INDEX_UNSET) ids += player.getMediaItemAt(at).mediaId
+        }
+        prefetchStreams(ids)
+    }
+
     private val watcher = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+                warmNext(player)
+            }
             // Saved a moment after the last change, so a burst of them is one write.
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
@@ -70,6 +89,8 @@ class PlaybackService : MediaSessionService() {
         /** A song that cannot play does not stop the music: the next one starts. */
         override fun onPlayerError(error: PlaybackException) {
             val player = session?.player ?: return
+            // What was kept of a song that failed may be wrong: it is taken again from the start.
+            player.currentMediaItem?.mediaId?.let { AudioCache.forget(this@PlaybackService, it) }
             // A song that fails to load while only waiting (after a restart) is dealt with when it is played.
             if (!player.playWhenReady) return
             val title = player.currentMediaItem?.mediaMetadata?.title ?: "la canción"
@@ -89,8 +110,16 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         Store.init(this)
         Downloads.init(this)
-        val sources = DataSource.Factory { YouTubeDataSource() }
+        // Downloaded songs are read from their file; the rest go through the cache on the phone.
+        val cached = CacheDataSource.Factory()
+            .setCache(AudioCache.get(this))
+            .setUpstreamDataSourceFactory(DataSource.Factory { YouTubeDataSource() })
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val sources = DataSource.Factory { RoutingDataSource(YouTubeDataSource(), cached.createDataSource()) }
+        // More audio is read ahead than the default, so a weak signal does not cut the music.
+        val buffering = DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 90_000, 2_500, 5_000).build()
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(buffering)
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -143,6 +172,7 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        AudioCache.release()
         super.onDestroy()
     }
 }

@@ -253,19 +253,52 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                     }
                 } else if (view == View.Queue) {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, state.index - 1))
-                    LazyColumn(Modifier.fillMaxSize().nestedScroll(closeQueue), state = listState) {
-                        items(state.queue.size) { i ->
-                            val m = state.queue[i].mediaMetadata
-                            val color = if (i == state.index) MaterialTheme.colorScheme.primary else Color.Unspecified
-                            ListItem(
-                                headlineContent = { Text(m.title?.toString().orEmpty(), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(m.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.clickable {
-                                    player.seekTo(i, 0L)
-                                    player.prepare()
-                                    player.play()
-                                },
+                    val upcoming = state.queue.size - state.index - 1
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (upcoming > 0) "Siguen $upcoming" else "No sigue nada",
+                                Modifier.weight(1f).padding(start = 16.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            TextButton(
+                                onClick = {
+                                    // What follows is taken out, and the radio no longer fills it again.
+                                    Autoplay.stop()
+                                    player.removeMediaItems(state.index + 1, state.queue.size)
+                                },
+                                enabled = upcoming > 0,
+                            ) { Text("Limpiar lo que sigue") }
+                        }
+                        LazyColumn(Modifier.weight(1f).nestedScroll(closeQueue), state = listState) {
+                            items(state.queue.size) { i ->
+                                val m = state.queue[i].mediaMetadata
+                                val color = if (i == state.index) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                ListItem(
+                                    headlineContent = { Text(m.title?.toString().orEmpty(), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = { Text(m.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    trailingContent = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { player.moveMediaItem(i, i - 1) }, enabled = i > 0, modifier = Modifier.size(36.dp)) {
+                                                Icon(Icons.Filled.KeyboardArrowUp, "Subir en la cola")
+                                            }
+                                            IconButton(onClick = { player.moveMediaItem(i, i + 1) }, enabled = i < state.queue.size - 1, modifier = Modifier.size(36.dp)) {
+                                                Icon(Icons.Filled.KeyboardArrowDown, "Bajar en la cola")
+                                            }
+                                            IconButton(onClick = { player.removeMediaItem(i) }, modifier = Modifier.size(36.dp)) {
+                                                Icon(Icons.Filled.Close, "Quitar de la cola")
+                                            }
+                                        }
+                                    },
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                    modifier = Modifier.clickable {
+                                        player.seekTo(i, 0L)
+                                        player.prepare()
+                                        player.play()
+                                    },
+                                )
+                            }
                         }
                     }
                 } else {

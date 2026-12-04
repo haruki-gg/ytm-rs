@@ -1,4 +1,4 @@
-# ytm-rs para Android (versión 2.2)
+# ytm-rs para Android (versión 2.3)
 
 Buscar, reproducir (también en segundo plano), biblioteca con me gusta y playlists, descargas,
 radio, letras e importación desde Spotify.
@@ -16,6 +16,16 @@ radio, letras e importación desde Spotify.
 Si falla, abre el paso en rojo y copia el error.
 
 La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
+
+## Novedades de la 2.3
+- **Editar la fila**: en la vista Cola del reproductor, cada canción tiene botones para subirla,
+  bajarla o quitarla, y "Limpiar lo que sigue" vacía lo que falta (y apaga la radio).
+- **Precarga**: mientras suena una canción, la app ya pide los datos de las dos siguientes y lee
+  hasta 90 s de audio por adelantado, así que el cambio es inmediato y aguanta una señal débil.
+- **Caché de audio** (hasta 300 MB): lo que escuchaste se guarda en el teléfono; volver a oírlo, o
+  retroceder dentro de la canción, no gasta datos, y una canción oída completa suena sin conexión.
+  Se borra desde la pestaña Descargas ("Caché de audio" › Borrar). Las canciones descargadas no
+  pasan por la caché.
 
 ## Novedades de la 2.2
 - **La fila se recuerda**: al abrir la app sigue la cola, la canción y el segundo donde la dejaste

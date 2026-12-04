@@ -22,6 +22,29 @@ private fun resolve(id: String): StreamInfo {
     return Core.resolve(id).also { cache[id] = it to now }
 }
 
+private val warming = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+private val warmer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ytm-warm").apply { isDaemon = true } }
+
+/**
+ * Asks for the stream addresses of the songs about to play, so that when their turn comes the
+ * player does not wait for them. What is already known, or on the phone, is left alone.
+ */
+fun prefetchStreams(ids: List<String>) {
+    for (id in ids) {
+        if (Downloads.file(id) != null || cache[id]?.let { System.currentTimeMillis() - it.second < LIFETIME_MS } == true) continue
+        if (!warming.add(id)) continue
+        warmer.execute {
+            try {
+                resolve(id)
+            } catch (e: Exception) {
+                // The player asks again when it needs it.
+            } finally {
+                warming.remove(id)
+            }
+        }
+    }
+}
+
 /**
  * Plays ytm://track/<videoId>: asks the Rust core for the stream's URL when playback
  * needs it, then reads it in ranges, as the desktop app does.
