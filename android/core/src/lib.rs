@@ -90,6 +90,10 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         if let Some(id) = request["artist"].as_str() {
             return runtime().block_on(account::artist(http(), cookie, id));
         }
+        if let Some(title) = request["create"].as_str() {
+            let ids: Vec<String> = request["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            return runtime().block_on(account::create_playlist(http(), cookie, title, &ids));
+        }
         if let Some(id) = request["song"].as_str() {
             return runtime().block_on(async {
                 match request["change"].as_str() {

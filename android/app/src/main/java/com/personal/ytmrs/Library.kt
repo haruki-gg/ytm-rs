@@ -30,6 +30,7 @@ class LibraryState {
     var songs by mutableStateOf<List<Song>?>(null)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
+    var importing by mutableStateOf(false)
 
     fun reset() {
         playlists = null
@@ -46,6 +47,12 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         state.reset()
         state.signedIn = Account.signedIn()
+    }
+
+    if (state.importing) {
+        BackHandler { state.importing = false }
+        SpotifyScreen(onBack = { state.importing = false })
+        return
     }
 
     if (!state.signedIn) {
@@ -146,6 +153,7 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
 @Composable
 private fun Extras(state: LibraryState) {
     Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { state.importing = true }) { Text("Importar de Spotify") }
         if (Store.hiddenSongs.isNotEmpty() || Store.hiddenArtists.isNotEmpty()) {
             TextButton(onClick = { Store.showAll() }) { Text("Mostrar ocultos") }
         }

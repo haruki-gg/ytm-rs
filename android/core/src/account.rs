@@ -357,6 +357,23 @@ pub async fn song_info(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow
     Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "unsave": unsave, "cookies": session.replaced}))
 }
 
+/// A new private playlist holding `ids`. The first hundred go in with it, the rest are added after.
+pub async fn create_playlist(http: &reqwest::Client, cookie: &str, title: &str, ids: &[String]) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), "Inicia sesión en Biblioteca para usar esta opción");
+    anyhow::ensure!(!ids.is_empty(), "No hay canciones que guardar");
+    let mut session = Session::open(http, cookie).await?;
+    let first = ids.len().min(100);
+    let made = session
+        .call(http, "playlist/create", json!({"title": title, "description": "Importada de Spotify", "privacyStatus": "PRIVATE", "videoIds": &ids[..first]}))
+        .await?;
+    let playlist = made["playlistId"].as_str().ok_or_else(|| anyhow::anyhow!("YouTube no creó la playlist"))?.to_owned();
+    for chunk in ids[first..].chunks(100) {
+        let actions: Vec<Value> = chunk.iter().map(|video| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": video})).collect();
+        session.call(http, "browse/edit_playlist", json!({"playlistId": playlist, "actions": actions})).await?;
+    }
+    Ok(json!({"playlistId": playlist, "cookies": session.replaced}))
+}
+
 /// A change to the account: `like`, `unlike`, `save` or `unsave` (a library token), `add` (to a
 /// playlist) or `remove` (from the playlist `target`, by the song's `set_id` in it).
 pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, target: &str, set_id: &str) -> anyhow::Result<Value> {

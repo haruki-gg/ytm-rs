@@ -105,6 +105,11 @@ object Core {
         signed(JSONObject().put("song", id).put("change", kind).put("target", target).put("setId", setId))
     }
 
+    /** A new private playlist of the account with these videos; returns its id. */
+    fun createPlaylist(title: String, ids: List<String>): String {
+        return signed(JSONObject().put("create", title).put("ids", org.json.JSONArray(ids))).getString("playlistId")
+    }
+
     private fun sections(a: org.json.JSONArray): List<Section> = List(a.length()) { n ->
         val s = a.getJSONObject(n)
         val items = s.getJSONArray("items")
