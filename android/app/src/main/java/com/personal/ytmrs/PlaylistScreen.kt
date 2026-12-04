@@ -121,6 +121,7 @@ fun PlaylistPage(
             try {
                 val info = withContext(Dispatchers.IO) { Core.songInfo(seed.id) }
                 onPlay(listOf(seed) + info.mix.filter { Store.recommended(it) }, 0)
+                Autoplay.on = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

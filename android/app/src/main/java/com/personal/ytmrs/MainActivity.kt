@@ -26,13 +26,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import com.google.common.util.concurrent.ListenableFuture
+
+/** Whether the queue keeps filling itself with similar songs when it runs low. */
+object Autoplay {
+    var on = false
+}
 
 class MainActivity : ComponentActivity() {
     private var future: ListenableFuture<MediaController>? = null
@@ -117,7 +124,12 @@ private fun App(player: MediaController?) {
         }
     }
 
+    val scope = rememberCoroutineScope()
+    val busy = remember { booleanArrayOf(false) }
+
     fun playList(list: List<Song>, index: Int) {
+        // A playlist or album plays as it is; the callers that want radio turn this on afterwards.
+        Autoplay.on = false
         player?.run {
             setMediaItems(list.map { it.toMediaItem() }, index, 0L)
             prepare()
@@ -152,12 +164,90 @@ private fun App(player: MediaController?) {
         }
     }
 
+    /** Radio: when the queue runs low, adds songs similar to the last ones queued. It has no end. */
+    fun extend() {
+        val p = player ?: return
+        if (!Autoplay.on || busy[0] || p.mediaItemCount == 0) return
+        if (p.mediaItemCount - p.currentMediaItemIndex > 4) return
+        busy[0] = true
+        val seeds = (p.mediaItemCount - 1 downTo maxOf(0, p.mediaItemCount - 3)).map { p.getMediaItemAt(it).mediaId }
+        scope.launch {
+            try {
+                for (seed in seeds) {
+                    val mix = withContext(Dispatchers.IO) { Core.songInfo(seed) }.mix
+                    val have = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }.toSet()
+                    val more = mix.filter { it.id !in have && Store.recommended(it) }
+                    if (more.isNotEmpty()) {
+                        p.addMediaItems(more.map { it.toMediaItem() })
+                        break
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // No connection, or the controller is gone: the next song change tries again.
+            }
+            busy[0] = false
+        }
+    }
+
+    /** A song picked outside a playlist: it plays at once, then similar songs and the rest of its row, without end. */
+    fun playRadio(list: List<Song>, index: Int) {
+        val song = list.getOrNull(index) ?: return
+        playList(listOf(song), 0)
+        Autoplay.on = true
+        val rest = list.filterIndexed { i, s -> i > index && s.id != song.id }
+        busy[0] = true
+        scope.launch {
+            try {
+                val mix = withContext(Dispatchers.IO) { Core.songInfo(song.id) }.mix.filter { Store.recommended(it) }
+                val seen = mutableSetOf(song.id)
+                val queue = mutableListOf<Song>()
+                val similar = mix.iterator()
+                val row = rest.iterator()
+                // One similar song, one from the row, and so on.
+                while (similar.hasNext() || row.hasNext()) {
+                    if (similar.hasNext()) {
+                        val next = similar.next()
+                        if (seen.add(next.id)) queue.add(next)
+                    }
+                    if (row.hasNext()) {
+                        val next = row.next()
+                        if (seen.add(next.id)) queue.add(next)
+                    }
+                }
+                val p = player
+                // Still the same song: nothing else was picked in the meantime.
+                if (p != null && Autoplay.on && p.mediaItemCount > 0 && p.getMediaItemAt(0).mediaId == song.id) {
+                    p.addMediaItems(queue.map { it.toMediaItem() })
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Without the mix it plays the song and tries again when the queue runs low.
+            }
+            busy[0] = false
+            extend()
+        }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = extend()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) extend()
+            }
+        }
+        player?.addListener(listener)
+        onDispose { player?.removeListener(listener) }
+    }
+
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.weight(1f)) {
             now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
-                0 -> Home(home, player != null, ::playList, ::enqueueAll)
-                1 -> SearchScreen(search, player != null, ::playList)
+                0 -> Home(home, player != null, ::playList, ::enqueueAll, ::playRadio)
+                1 -> SearchScreen(search, player != null, ::playList, ::playRadio)
                 2 -> Library(library, player != null, ::playList, ::enqueueAll)
                 else -> DownloadsScreen(downloads, player != null, ::playList, ::enqueueAll)
             }

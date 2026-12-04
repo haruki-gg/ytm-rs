@@ -161,6 +161,7 @@ fun SongSheet(
             val found = info
             Option(Icons.Filled.Radio, "Comenzar mix", canPlay && found != null) {
                 onPlay(listOf(song) + found?.mix.orEmpty().filter { Store.recommended(it) }, 0)
+                Autoplay.on = true
                 close()
             }
             Option(Icons.Filled.AddToQueue, "Agregar a la fila", canPlay) {

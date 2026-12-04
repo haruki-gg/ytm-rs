@@ -57,7 +57,7 @@ private fun mine(): Section? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
+fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit, onRadio: (List<Song>, Int) -> Unit) {
     // Signing in or out changes what is recommended.
     LaunchedEffect(Unit) {
         if (state.signedIn != Account.signedIn()) {
@@ -134,7 +134,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
                     state.error = null
                     state.open = item.song
                 } else if (canPlay) {
-                    onPlay(songs, songs.indexOf(item.song).coerceAtLeast(0))
+                    onRadio(songs, songs.indexOf(item.song).coerceAtLeast(0))
                 }
             }
             // Songs go in rows, three or four to a column; covers are for albums and playlists
@@ -144,7 +144,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 if (rowsOfSongs) {
-                    OutlinedButton(onClick = { onPlay(songs, 0) }, enabled = canPlay) { Text("Reproducir todo") }
+                    OutlinedButton(onClick = { onPlay(songs, 0); Autoplay.on = true }, enabled = canPlay) { Text("Reproducir todo") }
                 }
             }
             if (rowsOfSongs) {
