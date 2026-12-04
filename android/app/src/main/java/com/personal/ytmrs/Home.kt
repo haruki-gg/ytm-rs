@@ -2,7 +2,9 @@ package com.personal.ytmrs
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -118,7 +120,11 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
         if (state.page?.sections?.isEmpty() == true) {
             item { Text("No hay recomendaciones por ahora", Modifier.padding(16.dp)) }
         }
-        items(state.page?.sections.orEmpty()) { section ->
+        val pinned = if (Store.pins.isEmpty()) emptyList() else listOf(Section("Accesos directos", false, Store.pins.map { Item(it, false) }))
+        val shown = (pinned + state.page?.sections.orEmpty().map { s ->
+            s.copy(items = s.items.filter { it.isList || Store.recommended(it.song) })
+        }).filter { it.items.isNotEmpty() }
+        items(shown) { section ->
             val songs = section.items.filter { !it.isList }.map { it.song }
             fun select(item: Item) {
                 if (item.isList) {
@@ -144,7 +150,10 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
                         }
                     }
                 } else {
-                    items(section.items) { item -> Cover(item.song) { select(item) } }
+                    items(section.items) { item ->
+                        // Holding a song's cover opens its options.
+                        Cover(item.song, if (item.isList) null else ({ SongMenu.song = item.song })) { select(item) }
+                    }
                 }
             }
         }
@@ -159,12 +168,14 @@ private fun CompactRow(song: Song, onClick: () -> Unit) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        MoreButton(song)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Cover(song: Song, onClick: () -> Unit) {
-    Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
+fun Cover(song: Song, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.width(150.dp).combinedClickable(onClick = onClick, onLongClick = onHold)) {
         AsyncImage(song.thumbnail, null, Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
         Text(song.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(song.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -180,7 +191,7 @@ private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (Li
         state.error = null
     }
     BackHandler { close() }
-    LaunchedEffect(list.id) {
+    LaunchedEffect(list.id, state.songs == null) {
         if (state.songs != null) return@LaunchedEffect
         try {
             // An album's rows have no covers of their own: they take the album's.

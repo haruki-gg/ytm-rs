@@ -21,6 +21,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        Downloads.init(this)
         val sources = DataSource.Factory { YouTubeDataSource() }
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources))

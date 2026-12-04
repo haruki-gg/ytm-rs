@@ -81,9 +81,9 @@ private object Recent {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onNext: (Song) -> Unit, onQueue: (Song) -> Unit) {
+fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
     if (state.artist != null) {
-        ArtistScreen(state, canPlay, onPlay, onNext, onQueue)
+        ArtistScreen(state, canPlay, onPlay)
         return
     }
     val context = LocalContext.current
@@ -142,7 +142,7 @@ fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int)
         TextField(
             value = state.query,
             onValueChange = { state.type(it) },
-            placeholder = { Text("Canciones o artistas") },
+            placeholder = { Text("Escribe lo que quieres buscar") },
             singleLine = true,
             shape = CircleShape,
             colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -194,7 +194,7 @@ fun SearchScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int)
                 val songs = results.songs
                 val first = if (state.sent) songs.size else 4
                 itemsIndexed(songs.take(first)) { i, song ->
-                    ResultRow(song, canPlay, { keep(state.found); focus.clearFocus(); onPlay(songs, i) }, { onNext(song) }, { onQueue(song) })
+                    ResultRow(song, canPlay) { keep(state.found); focus.clearFocus(); onPlay(songs, i) }
                 }
                 if (!state.sent) {
                     items(suggestions.drop(2)) { text -> WordRow(text, words, Icons.Filled.Search, { send(text) }, { state.type(text) }) }
@@ -230,27 +230,18 @@ private fun WordRow(text: String, typed: String, icon: ImageVector, onSend: () -
 }
 
 @Composable
-private fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit, onNext: () -> Unit, onQueue: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
     ListItem(
         leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
         headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        trailingContent = {
-            Box {
-                IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Filled.MoreVert, "Opciones") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Reproducir a continuación") }, onClick = { menu = false; onNext() })
-                    DropdownMenuItem(text = { Text("Agregar a la cola") }, onClick = { menu = false; onQueue() })
-                }
-            }
-        },
+        trailingContent = { MoreButton(song) },
         modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
     )
 }
 
 @Composable
-private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onNext: (Song) -> Unit, onQueue: (Song) -> Unit) {
+private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
     val id = state.artist ?: return
     // An album or playlist opened from the profile.
     var open by remember(id) { mutableStateOf<Song?>(null) }
@@ -262,7 +253,7 @@ private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Son
         if (open != null) open = null else state.artist = null
     }
     BackHandler { back() }
-    LaunchedEffect(id, open?.id, attempt) {
+    LaunchedEffect(id, open?.id, attempt, state.page == null) {
         val list = open
         if (if (list == null) state.page != null else songs != null) return@LaunchedEffect
         state.error = null
@@ -295,7 +286,7 @@ private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Son
         LazyColumn(Modifier.weight(1f)) {
             if (list != null) {
                 val rows = songs.orEmpty()
-                itemsIndexed(rows) { i, song -> ResultRow(song, canPlay, { onPlay(rows, i) }, { onNext(song) }, { onQueue(song) }) }
+                itemsIndexed(rows) { i, song -> ResultRow(song, canPlay) { onPlay(rows, i) } }
             } else if (page != null) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -311,12 +302,12 @@ private fun ArtistScreen(state: SearchState, canPlay: Boolean, onPlay: (List<Son
                     }
                 }
                 if (page.songs.isNotEmpty()) item { Heading("Populares") }
-                itemsIndexed(page.songs) { i, song -> ResultRow(song, canPlay, { onPlay(page.songs, i) }, { onNext(song) }, { onQueue(song) }) }
+                itemsIndexed(page.songs) { i, song -> ResultRow(song, canPlay) { onPlay(page.songs, i) } }
                 items(page.sections) { section ->
                     Heading(section.title)
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(section.items) { item ->
-                            Cover(item.song) {
+                            Cover(item.song, if (item.isList) null else ({ SongMenu.song = item.song })) {
                                 if (item.isList) open = item.song else if (canPlay) onPlay(listOf(item.song), 0)
                             }
                         }

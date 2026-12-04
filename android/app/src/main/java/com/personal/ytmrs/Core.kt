@@ -18,6 +18,11 @@ data class Results(val suggestions: List<String>, val artists: List<Song>, val s
 
 data class Artist(val name: String, val listeners: String, val thumbnail: String, val songs: List<Song>, val allSongs: String?, val sections: List<Section>)
 
+/** An artist's or album's page. */
+data class Link(val id: String, val name: String)
+
+data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?)
+
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
 /** The Rust library. Its calls block: never use them on the main thread. */
@@ -80,6 +85,23 @@ object Core {
             if (a.isNull("allSongs")) null else a.getString("allSongs"),
             sections(a.getJSONArray("sections")),
         )
+    }
+
+    private fun signed(request: JSONObject): JSONObject {
+        val answer = unwrap(library(request.put("cookie", Account.cookie() ?: "").toString())).getJSONObject("ok")
+        Account.keep(answer.getJSONArray("cookies"))
+        return answer
+    }
+
+    fun songInfo(id: String): SongInfo {
+        val a = signed(JSONObject().put("song", id))
+        fun link(key: String) = a.optJSONObject(key)?.let { Link(it.getString("id"), it.getString("name")) }
+        return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"))
+    }
+
+    /** `like`, `unlike`, `save` (with the library token) or `add` (with a playlist's id). */
+    fun change(kind: String, id: String, target: String = "") {
+        signed(JSONObject().put("song", id).put("change", kind).put("target", target))
     }
 
     private fun sections(a: org.json.JSONArray): List<Section> = List(a.length()) { n ->

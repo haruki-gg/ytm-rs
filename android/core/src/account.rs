@@ -117,12 +117,16 @@ impl Session {
         Ok(parts.join(" "))
     }
 
-    async fn browse(&mut self, http: &reqwest::Client, mut body: Value) -> anyhow::Result<Value> {
+    async fn browse(&mut self, http: &reqwest::Client, body: Value) -> anyhow::Result<Value> {
+        self.call(http, "browse", body).await
+    }
+
+    async fn call(&mut self, http: &reqwest::Client, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
         let web = search::web(http, false).await?;
         let visitor = if self.info.visitor_data.is_empty() { &web.visitor_data } else { &self.info.visitor_data };
         body["context"] = json!({"client": {"clientName": "WEB_REMIX", "clientVersion": web.version, "visitorData": visitor, "hl": "es-419", "gl": "MX"}});
         let mut req = http
-            .post(format!("{ORIGIN}/youtubei/v1/browse?prettyPrint=false"))
+            .post(format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false"))
             .header("User-Agent", UA)
             .header("Origin", ORIGIN)
             .header("X-Origin", ORIGIN)
@@ -308,4 +312,59 @@ pub async fn artist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::R
         "sections": sections,
         "cookies": session.replaced,
     }))
+}
+
+fn panel_song(r: &Value) -> Option<Value> {
+    let id = r["videoId"].as_str()?;
+    let thumb = list(&r["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
+    Some(json!({"id": id, "title": runs_text(&r["title"]), "subtitle": runs_text(&r["longBylineText"]), "thumbnail": thumb}))
+}
+
+/// A song's mix, and from its own entry in it: its artist's and album's pages, and the
+/// token that saves it to the library (signed in, and not saved yet).
+pub async fn song_info(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let body = json!({"videoId": id, "playlistId": format!("RDAMVM{id}"), "params": "wAEB8gECeAE%3D", "enablePersistentPlaylistPanel": true, "isAudioOnly": true, "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"});
+    let v = session.call(http, "next", body).await?;
+    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+    let entries: Vec<&Value> = list(&panel["contents"])
+        .iter()
+        .map(|i| {
+            let wrapped = &i["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"];
+            if wrapped.is_null() { &i["playlistPanelVideoRenderer"] } else { wrapped }
+        })
+        .collect();
+    let own = entries.iter().find(|e| e["videoId"] == id).copied().unwrap_or(&Value::Null);
+    let link = |kind: &str| {
+        list(&own["longBylineText"]["runs"]).iter().find_map(|run| {
+            let browse = &run["navigationEndpoint"]["browseEndpoint"];
+            let page = browse["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str()?;
+            (page == kind).then(|| json!({"id": browse["browseId"], "name": run["text"]}))
+        })
+    };
+    let save = list(&own["menu"]["menuRenderer"]["items"]).iter().find_map(|i| {
+        let toggle = &i["toggleMenuServiceItemRenderer"];
+        let icon = toggle["defaultIcon"]["iconType"].as_str()?;
+        (icon == "LIBRARY_ADD" || icon == "BOOKMARK_BORDER").then(|| toggle["defaultServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()).flatten()
+    });
+    let mix: Vec<Value> = entries.iter().filter_map(|e| panel_song(e)).filter(|s| s["id"] != id).collect();
+    let (artist, album) = (link("MUSIC_PAGE_TYPE_ARTIST"), link("MUSIC_PAGE_TYPE_ALBUM"));
+    Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "cookies": session.replaced}))
+}
+
+/// A change to the account: `like`, `unlike`, `save` (a library token) or `add` (to a playlist).
+pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, target: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), "Inicia sesión en Biblioteca para usar esta opción");
+    let mut session = Session::open(http, cookie).await?;
+    let (endpoint, body) = match kind {
+        "like" => ("like/like", json!({"target": {"videoId": id}})),
+        "unlike" => ("like/removelike", json!({"target": {"videoId": id}})),
+        "save" => ("feedback", json!({"feedbackTokens": [target]})),
+        "add" => ("browse/edit_playlist", json!({"playlistId": target, "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": id}]})),
+        _ => anyhow::bail!("unknown change"),
+    };
+    let v = session.call(http, endpoint, body).await?;
+    let refused = v["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) || (kind == "save" && v["feedbackResponses"][0]["isProcessed"] != true);
+    anyhow::ensure!(!refused, "YouTube no aceptó el cambio (¿la canción ya está o la lista no es tuya?)");
+    Ok(json!({"cookies": session.replaced}))
 }

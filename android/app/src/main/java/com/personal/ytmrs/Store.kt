@@ -1,0 +1,77 @@
+package com.personal.ytmrs
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The main artist of a row whose second line reads "Artists • Album • 3:22". */
+fun Song.artistName() = subtitle.substringBefore(" • ").trim()
+
+/** What is kept on this phone only: shortcuts, downloads and what not to recommend. */
+object Store {
+    private var prefs: SharedPreferences? = null
+    var pins by mutableStateOf(emptyList<Song>())
+        private set
+    var downloads by mutableStateOf(emptyList<Song>())
+        private set
+    var hiddenSongs by mutableStateOf(emptySet<String>())
+        private set
+    var hiddenArtists by mutableStateOf(emptySet<String>())
+        private set
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences("mine", Context.MODE_PRIVATE)
+        prefs = p
+        pins = songs(p.getString("pins", null))
+        downloads = songs(p.getString("downloads", null))
+        hiddenSongs = p.getStringSet("hiddenSongs", emptySet()).orEmpty().toSet()
+        hiddenArtists = p.getStringSet("hiddenArtists", emptySet()).orEmpty().toSet()
+    }
+
+    private fun songs(json: String?): List<Song> = runCatching {
+        val a = JSONArray(json ?: "[]")
+        List(a.length()) {
+            val s = a.getJSONObject(it)
+            Song(s.getString("id"), s.getString("title"), s.getString("subtitle"), s.getString("thumbnail"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun json(songs: List<Song>) = JSONArray(
+        songs.map { JSONObject().put("id", it.id).put("title", it.title).put("subtitle", it.subtitle).put("thumbnail", it.thumbnail) },
+    ).toString()
+
+    fun pinned(id: String) = pins.any { it.id == id }
+
+    fun togglePin(song: Song) {
+        pins = if (pinned(song.id)) pins.filter { it.id != song.id } else listOf(song) + pins
+        prefs?.edit()?.putString("pins", json(pins))?.apply()
+    }
+
+    fun setDownload(song: Song, kept: Boolean) {
+        downloads = downloads.filter { it.id != song.id }.let { if (kept) listOf(song) + it else it }
+        prefs?.edit()?.putString("downloads", json(downloads))?.apply()
+    }
+
+    fun hideSong(id: String) {
+        hiddenSongs = hiddenSongs + id
+        prefs?.edit()?.putStringSet("hiddenSongs", hiddenSongs)?.apply()
+    }
+
+    fun hideArtist(name: String) {
+        hiddenArtists = hiddenArtists + name
+        prefs?.edit()?.putStringSet("hiddenArtists", hiddenArtists)?.apply()
+    }
+
+    fun showAll() {
+        hiddenSongs = emptySet()
+        hiddenArtists = emptySet()
+        prefs?.edit()?.remove("hiddenSongs")?.remove("hiddenArtists")?.apply()
+    }
+
+    fun recommended(song: Song) = song.id !in hiddenSongs && song.artistName() !in hiddenArtists
+}

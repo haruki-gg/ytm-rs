@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Store.init(this)
+        Downloads.init(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -75,11 +77,12 @@ private fun Song.toMediaItem() = MediaItem.Builder()
     .build()
 
 @Composable
-fun SongRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
+fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(52.dp)) },
+        trailingContent = if (menu) ({ MoreButton(song) }) else null,
         modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
     )
 }
@@ -120,7 +123,7 @@ private fun App(player: MediaController?) {
             now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
                 0 -> Home(home, player != null, ::playList)
-                1 -> SearchScreen(search, player != null, ::playList, { enqueue(it, true) }, { enqueue(it, false) })
+                1 -> SearchScreen(search, player != null, ::playList)
                 else -> Library(library, player != null, ::playList)
             }
         }
@@ -136,5 +139,23 @@ private fun App(player: MediaController?) {
     if (expanded && player != null && now.item != null) {
         BackHandler { expanded = false }
         PlayerScreen(player, now) { expanded = false }
+    }
+
+    SongMenu.song?.let { song ->
+        SongSheet(
+            song, player != null, ::playList, { enqueue(it, true) }, { enqueue(it, false) },
+            onArtist = {
+                search.openArtist(it.id)
+                tab = 1
+                expanded = false
+            },
+            onAlbum = { album, from ->
+                home.songs = null
+                home.error = null
+                home.open = Song(album.id, album.name, "", from.thumbnail)
+                tab = 0
+                expanded = false
+            },
+        )
     }
 }

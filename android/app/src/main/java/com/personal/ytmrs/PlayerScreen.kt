@@ -111,13 +111,14 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar") }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { view = if (view == View.Lyrics) View.Cover else View.Lyrics }) {
                         Text(if (view == View.Lyrics) "Carátula" else "Letra")
                     }
                     TextButton(onClick = { view = if (view == View.Queue) View.Cover else View.Queue }) {
                         Text(if (view == View.Queue) "Carátula" else "Cola")
                     }
+                    MoreButton(Song(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), data.artworkUri?.toString().orEmpty()))
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +35,7 @@ class YouTubeDataSource : DataSource {
     private var position = 0L
     private var end = 0L
     private var chunkLeft = 0L
+    private var offline = false
 
     override fun addTransferListener(transferListener: TransferListener) {
         listeners.add(transferListener)
@@ -42,6 +44,14 @@ class YouTubeDataSource : DataSource {
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         id = dataSpec.uri.lastPathSegment ?: throw IOException("missing video id")
+        val saved = Downloads.file(id)
+        offline = saved != null
+        if (saved != null) {
+            val source = FileDataSource()
+            listeners.forEach { source.addTransferListener(it) }
+            upstream = source
+            return source.open(DataSpec.Builder().setUri(Uri.fromFile(saved)).setPosition(dataSpec.position).setLength(dataSpec.length).build())
+        }
         val info = resolve(id)
         position = dataSpec.position
         end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) info.size else minOf(info.size, position + dataSpec.length)
@@ -67,6 +77,7 @@ class YouTubeDataSource : DataSource {
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
+        if (offline) return upstream!!.read(buffer, offset, length)
         if (position >= end) return C.RESULT_END_OF_INPUT
         if (chunkLeft == 0L) openChunk()
         val n = upstream!!.read(buffer, offset, minOf(length.toLong(), chunkLeft).toInt())
