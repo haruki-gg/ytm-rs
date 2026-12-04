@@ -14,8 +14,7 @@ Buscar canciones y reproducirlas sin iniciar sesión, también en segundo plano.
 
 Si falla, abre el paso en rojo y copia el error.
 
-Cada compilación se firma con una clave de prueba distinta: para instalar una versión
-nueva, desinstala antes la anterior.
+La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
 
 ## Requisitos y límites
 - Android 8.0 o posterior.

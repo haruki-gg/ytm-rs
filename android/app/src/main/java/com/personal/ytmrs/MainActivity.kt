@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -14,7 +15,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -23,8 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
@@ -77,28 +76,13 @@ private fun App(player: MediaController?) {
     var songs by remember { mutableStateOf(emptyList<Song>()) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>("Busca una canción") }
-    var title by remember { mutableStateOf("") }
-    var playing by remember { mutableStateOf(false) }
+    val now = rememberPlayerState(player)
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
 
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onEvents(p: Player, events: Player.Events) {
-                title = p.mediaMetadata.title?.toString().orEmpty()
-                playing = p.playWhenReady
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                message = "No se pudo reproducir: ${error.cause?.message ?: error.message}"
-            }
-        }
-        player?.let {
-            it.addListener(listener)
-            title = it.mediaMetadata.title?.toString().orEmpty()
-            playing = it.playWhenReady
-        }
-        onDispose { player?.removeListener(listener) }
+    LaunchedEffect(now.error) {
+        now.error?.let { message = "No se pudo reproducir: $it" }
     }
 
     fun search() {
@@ -146,22 +130,11 @@ private fun App(player: MediaController?) {
                 )
             }
         }
-        if (player != null && title.isNotEmpty()) {
-            Surface(tonalElevation = 4.dp) {
-                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { player.seekToPrevious() }) { Text("⏮") }
-                    TextButton(onClick = {
-                        if (playing) {
-                            player.pause()
-                        } else {
-                            player.prepare()
-                            player.play()
-                        }
-                    }) { Text(if (playing) "⏸" else "▶") }
-                    TextButton(onClick = { player.seekToNext() }) { Text("⏭") }
-                }
-            }
-        }
+        if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }
+    }
+
+    if (expanded && player != null && now.item != null) {
+        BackHandler { expanded = false }
+        PlayerScreen(player, now) { expanded = false }
     }
 }
