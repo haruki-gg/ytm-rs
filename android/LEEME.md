@@ -18,8 +18,10 @@ La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
 
 ## Requisitos y límites
 - Android 8.0 o posterior.
-- Sin inicio de sesión, biblioteca, letras ni descargas todavía.
+- Sin inicio de sesión, biblioteca ni descargas todavía.
 - En algunas redes YouTube corta el audio al llegar a 1 MiB; falta el respaldo por HLS.
 - Usa APIs no oficiales de YouTube, que pueden cambiar o ir contra sus términos de uso.
 
 Licencia: GPL-3.0, igual que el proyecto original.
+
+Las letras vienen de LRCLIB (lrclib.net).

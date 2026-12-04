@@ -22,6 +22,8 @@ import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
+private enum class View { Cover, Lyrics, Queue }
+
 /** What the screens show of the player, read again after each of its events. */
 data class PlayerState(
     val item: MediaItem? = null,
@@ -102,16 +104,17 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
 fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
     val item = state.item ?: return
     val data = item.mediaMetadata
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
+    var position by remember(item.mediaId) { mutableLongStateOf(0L) }
+    var duration by remember(item.mediaId) { mutableLongStateOf(0L) }
     var drag by remember(item.mediaId) { mutableStateOf<Float?>(null) }
-    var showQueue by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(View.Cover) }
+    val lyrics = rememberLyrics(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), duration)
 
     LaunchedEffect(player, item.mediaId) {
         while (true) {
             position = player.currentPosition
             duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
-            delay(500)
+            delay(250)
         }
     }
 
@@ -120,10 +123,22 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar") }
-                TextButton(onClick = { showQueue = !showQueue }) { Text(if (showQueue) "Carátula" else "Cola") }
+                Row {
+                    TextButton(onClick = { view = if (view == View.Lyrics) View.Cover else View.Lyrics }) {
+                        Text(if (view == View.Lyrics) "Carátula" else "Letra")
+                    }
+                    TextButton(onClick = { view = if (view == View.Queue) View.Cover else View.Queue }) {
+                        Text(if (view == View.Queue) "Carátula" else "Cola")
+                    }
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (showQueue) {
+                if (view == View.Lyrics) {
+                    LyricsView(lyrics, position) {
+                        position = it
+                        player.seekTo(it)
+                    }
+                } else if (view == View.Queue) {
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(state.queue.size) { i ->
                             val m = state.queue[i].mediaMetadata
