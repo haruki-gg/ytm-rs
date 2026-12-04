@@ -71,6 +71,17 @@ private fun Song.toMediaItem() = MediaItem.Builder()
     .build()
 
 @Composable
+fun SongRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(52.dp)) },
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun App(player: MediaController?) {
     var query by remember { mutableStateOf("") }
     var songs by remember { mutableStateOf(emptyList<Song>()) }
@@ -80,6 +91,17 @@ private fun App(player: MediaController?) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val library = remember { LibraryState() }
+
+    fun playList(list: List<Song>, index: Int) {
+        message = null
+        player?.run {
+            setMediaItems(list.map { it.toMediaItem() }, index, 0L)
+            prepare()
+            play()
+        }
+    }
 
     LaunchedEffect(now.error) {
         now.error?.let { message = "No se pudo reproducir: $it" }
@@ -102,32 +124,30 @@ private fun App(player: MediaController?) {
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Buscar en YouTube Music") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { search() }),
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-        )
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(songs) { index, song ->
-                ListItem(
-                    headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(52.dp)) },
-                    modifier = Modifier.clickable(enabled = player != null) {
-                        message = null
-                        player?.run {
-                            setMediaItems(songs.map { it.toMediaItem() }, index, 0L)
-                            prepare()
-                            play()
-                        }
-                    },
+        TabRow(selectedTabIndex = tab) {
+            Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Buscar") })
+            Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Biblioteca") })
+        }
+        Column(Modifier.weight(1f)) {
+            if (tab == 0) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Buscar en YouTube Music") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { search() }),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                LazyColumn(Modifier.weight(1f)) {
+                    itemsIndexed(songs) { index, song ->
+                        SongRow(song, enabled = player != null) { playList(songs, index) }
+                    }
+                }
+            } else {
+                Library(library, player != null, ::playList)
             }
         }
         if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }

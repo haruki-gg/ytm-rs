@@ -15,6 +15,7 @@ mod locale {
     pub const ENGLISH: Locale = Locale { hl: "en", gl: "US" };
 }
 
+mod account;
 mod search;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -75,4 +76,17 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_search<'l>(mut env: JNIEnv<'
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_personal_ytmrs_Core_stream<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, video_id: JString<'l>) -> jstring {
     reply(&mut env, video_id, |id| runtime().block_on(stream(&id)))
+}
+
+/// `request`: {"cookie": "..."} for the library's playlists, plus "id" for one's songs.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, request: JString<'l>) -> jstring {
+    reply(&mut env, request, |text| {
+        let request: Value = serde_json::from_str(&text)?;
+        let cookie = request["cookie"].as_str().unwrap_or_default();
+        match request["id"].as_str() {
+            Some(id) => runtime().block_on(account::playlist(http(), cookie, id)),
+            None => runtime().block_on(account::playlists(http(), cookie)),
+        }
+    })
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const ORIGIN: &str = "https://music.youtube.com";
-const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const CONSENT: &str = "SOCS=CAISAiAD";
 const FALLBACK_VERSION: &str = "1.20261006.10.00";
 const SONGS: &str = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
@@ -18,7 +18,7 @@ pub struct Web {
     pub visitor_data: String,
 }
 
-fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
+pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let s = &s[s.find(start)? + start.len()..];
     Some(&s[..s.find(end)?])
 }
@@ -74,7 +74,7 @@ fn parse(v: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn song(r: &Value) -> Option<Value> {
+pub fn song(r: &Value) -> Option<Value> {
     let column = |i: usize| r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array();
     let join = |i: usize| column(i).map(|runs| runs.iter().filter_map(|x| x["text"].as_str()).collect::<String>()).unwrap_or_default();
     let id = r["playlistItemData"]["videoId"].as_str()?;

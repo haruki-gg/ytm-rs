@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Each CI build is newer than the last, so it installs over it.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt()?.plus(1) ?: 1
-        versionName = "0.4"
+        versionName = "0.5"
     }
     val keystore = System.getenv("KEYSTORE_FILE")
     if (keystore != null) {
@@ -25,6 +25,8 @@ android {
             keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }
+    // The app holds a Google session: no debugger gets to its data.
+    buildTypes { getByName("debug") { isDebuggable = false } }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

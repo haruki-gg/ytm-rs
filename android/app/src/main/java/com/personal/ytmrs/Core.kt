@@ -14,6 +14,7 @@ object Core {
 
     private external fun search(query: String): String
     private external fun stream(videoId: String): String
+    private external fun library(request: String): String
 
     private fun unwrap(json: String): JSONObject {
         val o = JSONObject(json)
@@ -22,7 +23,19 @@ object Core {
     }
 
     fun songs(query: String): List<Song> {
-        val a = unwrap(search(query)).getJSONArray("ok")
+        return parse(unwrap(search(query)).getJSONArray("ok"))
+    }
+
+    /** The account's playlists, or with [id] one playlist's songs. */
+    fun account(id: String? = null): List<Song> {
+        val request = JSONObject().put("cookie", Account.cookie() ?: "")
+        if (id != null) request.put("id", id)
+        val answer = unwrap(library(request.toString())).getJSONObject("ok")
+        Account.keep(answer.getJSONArray("cookies"))
+        return parse(answer.getJSONArray("items"))
+    }
+
+    private fun parse(a: org.json.JSONArray): List<Song> {
         return (0 until a.length()).map {
             val s = a.getJSONObject(it)
             Song(s.getString("id"), s.getString("title"), s.getString("subtitle"), s.getString("thumbnail"))

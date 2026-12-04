@@ -1,0 +1,213 @@
+//! The signed-in library. Requests are signed as in the desktop app's `webmusic`
+//! and the pages read as in its `ytm`. The app owns the cookies: each call takes
+//! the current ones and returns those Google replaced.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::header::HeaderMap;
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+
+use crate::search::{self, UA};
+
+const ORIGIN: &str = "https://music.youtube.com";
+const ACCOUNTS: &str = "https://accounts.youtube.com";
+const PLAYLISTS: &str = "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D";
+const EXPIRED: &str = "Tu sesión venció: cierra sesión y vuelve a entrar";
+/// How often fresh cookies are asked for, and the account's details read again.
+const MAX_AGE: Duration = Duration::from_secs(10 * 60);
+const MAX_PAGES: usize = 50;
+
+#[derive(Clone)]
+struct Info {
+    sapisid: String,
+    index: String,
+    page_id: Option<String>,
+    visitor_data: String,
+    at: Instant,
+}
+
+struct Session {
+    cookie: String,
+    /// `Set-Cookie` lines to give back to the app.
+    replaced: Vec<String>,
+    info: Info,
+}
+
+fn get<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
+    cookie.split(';').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v)
+}
+
+/// A youtube.com-wide cookie being set, not deleted.
+fn replacement(line: &str) -> Option<(&str, &str)> {
+    let mut parts = line.split(';');
+    let (name, value) = parts.next()?.trim().split_once('=')?;
+    let attributes: Vec<String> = parts.map(|a| a.trim().to_ascii_lowercase()).collect();
+    let wide = attributes.iter().any(|a| a == "domain=.youtube.com" || a == "domain=youtube.com");
+    let gone = value.is_empty() || attributes.iter().any(|a| a == "max-age=0");
+    (wide && !gone).then_some((name, value))
+}
+
+impl Session {
+    fn keep(&mut self, headers: &HeaderMap) {
+        for line in headers.get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()) {
+            let Some((name, value)) = replacement(line) else { continue };
+            let mut jar: Vec<String> = self.cookie.split(';').map(|kv| kv.trim().to_owned()).filter(|kv| kv.split_once('=').is_none_or(|(k, _)| k != name)).collect();
+            jar.push(format!("{name}={value}"));
+            self.cookie = jar.join("; ");
+            self.replaced.push(line.to_owned());
+        }
+    }
+
+    async fn open(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Self> {
+        static CACHE: Mutex<Option<Info>> = Mutex::new(None);
+        let sapisid = get(cookie, "SAPISID").ok_or_else(|| anyhow::anyhow!(EXPIRED))?.to_owned();
+        let cached = CACHE.lock().unwrap().clone().filter(|i| i.sapisid == sapisid && i.at.elapsed() < MAX_AGE);
+        let empty = Info { sapisid, index: "0".into(), page_id: None, visitor_data: String::new(), at: Instant::now() };
+        let mut session = Session { cookie: cookie.to_owned(), replaced: Vec::new(), info: cached.clone().unwrap_or(empty) };
+        if cached.is_some() {
+            return Ok(session);
+        }
+        // Google signs out a copy of a session that never takes new cookies.
+        let rotated = http
+            .post(format!("{ACCOUNTS}/RotateCookies"))
+            .header("User-Agent", UA)
+            .header("Origin", ACCOUNTS)
+            .header("Content-Type", "application/json")
+            .header("Cookie", &session.cookie)
+            .body(r#"[000,"-0000000000000000000"]"#)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+        match rotated {
+            Ok(r) if r.status().is_success() => session.keep(r.headers()),
+            Ok(r) => log::warn!("cookie rotation: HTTP {}", r.status()),
+            Err(e) => log::warn!("cookie rotation: {e}"),
+        }
+        let resp = http.get("https://www.youtube.com/results?search_query=").header("User-Agent", UA).header("Cookie", &session.cookie).timeout(Duration::from_secs(20)).send().await?.error_for_status()?;
+        session.keep(resp.headers());
+        let html = resp.text().await?;
+        anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), EXPIRED);
+        // "<page>||<user>" for a brand channel, "<user>||" for the account's own.
+        session.info.page_id = search::between(&html, "\"datasyncId\":\"", "\"").and_then(|d| {
+            let (page, user) = d.split_once("||")?;
+            (!user.is_empty()).then(|| page.to_owned())
+        });
+        session.info.index = search::between(&html, "\"SESSION_INDEX\":\"", "\"").unwrap_or("0").to_owned();
+        session.info.visitor_data = search::between(&html, "\"VISITOR_DATA\":\"", "\"").unwrap_or_default().to_owned();
+        *CACHE.lock().unwrap() = Some(session.info.clone());
+        Ok(session)
+    }
+
+    fn authorization(&self) -> anyhow::Result<String> {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let parts: Vec<String> = [("SAPISIDHASH", "SAPISID"), ("SAPISID1PHASH", "__Secure-1PAPISID"), ("SAPISID3PHASH", "__Secure-3PAPISID")]
+            .iter()
+            .filter_map(|(scheme, name)| {
+                let hash = Sha1::digest(format!("{ts} {} {ORIGIN}", get(&self.cookie, name)?));
+                Some(format!("{scheme} {ts}_{hash:x}"))
+            })
+            .collect();
+        anyhow::ensure!(!parts.is_empty(), EXPIRED);
+        Ok(parts.join(" "))
+    }
+
+    async fn browse(&mut self, http: &reqwest::Client, mut body: Value) -> anyhow::Result<Value> {
+        let web = search::web(http, false).await?;
+        let visitor = if self.info.visitor_data.is_empty() { &web.visitor_data } else { &self.info.visitor_data };
+        body["context"] = json!({"client": {"clientName": "WEB_REMIX", "clientVersion": web.version, "visitorData": visitor, "hl": "es-419", "gl": "MX"}});
+        let mut req = http
+            .post(format!("{ORIGIN}/youtubei/v1/browse?prettyPrint=false"))
+            .header("User-Agent", UA)
+            .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN)
+            .header("Referer", ORIGIN)
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", &web.version)
+            .header("X-Goog-Visitor-Id", visitor)
+            .header("X-Goog-AuthUser", &self.info.index)
+            .header("Authorization", self.authorization()?)
+            .header("Cookie", &self.cookie)
+            .timeout(Duration::from_secs(20));
+        if let Some(page) = &self.info.page_id {
+            req = req.header("X-Goog-PageId", page);
+        }
+        let resp = req.json(&body).send().await?.error_for_status()?;
+        self.keep(resp.headers());
+        let v: Value = resp.json().await?;
+        let signed_out = v["responseContext"]["serviceTrackingParams"].as_array().into_iter().flatten().flat_map(|s| s["params"].as_array().into_iter().flatten()).any(|p| p["key"] == "logged_in" && p["value"] == "0");
+        anyhow::ensure!(!signed_out, EXPIRED);
+        Ok(v)
+    }
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn next_token(shelf: &Value, items: &Value) -> Option<String> {
+    list(items)
+        .iter()
+        .find_map(|i| i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str())
+        .or_else(|| shelf["continuations"][0]["nextContinuationData"]["continuation"].as_str())
+        .map(str::to_owned)
+}
+
+fn card(item: &Value) -> Option<Value> {
+    let r = &item["musicTwoRowItemRenderer"];
+    let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?.strip_prefix("VL")?;
+    let text = |v: &Value| list(&v["runs"]).iter().filter_map(|x| x["text"].as_str()).collect::<String>();
+    let thumb = list(&r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
+    Some(json!({"id": id, "title": text(&r["title"]), "subtitle": text(&r["subtitle"]), "thumbnail": thumb}))
+}
+
+pub async fn playlists(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let v = session.browse(http, json!({"continuation": PLAYLISTS})).await?;
+    let mut found = Vec::new();
+    let mut token = None;
+    for section in list(&v["continuationContents"]["sectionListContinuation"]["contents"]) {
+        let grid = &section["gridRenderer"];
+        found.extend(list(&grid["items"]).iter().filter_map(card));
+        token = token.or_else(|| next_token(grid, &grid["items"]));
+    }
+    for _ in 0..MAX_PAGES {
+        let Some(t) = token.take() else { break };
+        let v = session.browse(http, json!({"continuation": t})).await?;
+        let appended = &v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"];
+        let grid = &v["continuationContents"]["gridContinuation"];
+        let items = if appended.is_array() { appended } else { &grid["items"] };
+        found.extend(list(items).iter().filter_map(card));
+        token = next_token(grid, items);
+    }
+    Ok(json!({"items": found, "cookies": session.replaced}))
+}
+
+fn songs(items: &Value) -> impl Iterator<Item = Value> {
+    list(items).iter().filter_map(|i| search::song(&i["musicResponsiveListItemRenderer"]))
+}
+
+pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let v = session.browse(http, json!({"browseId": format!("VL{id}")})).await?;
+    let section = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"][0];
+    let shelf = if section["musicPlaylistShelfRenderer"].is_null() { &section["musicShelfRenderer"] } else { &section["musicPlaylistShelfRenderer"] };
+    let mut found: Vec<Value> = songs(&shelf["contents"]).collect();
+    let mut token = next_token(shelf, &shelf["contents"]);
+    for _ in 0..MAX_PAGES {
+        let Some(t) = token.take() else { break };
+        let v = session.browse(http, json!({"continuation": t})).await?;
+        let appended = &v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"];
+        let more = &v["continuationContents"]["musicPlaylistShelfContinuation"];
+        let items = if appended.is_array() { appended } else { &more["contents"] };
+        let before = found.len();
+        found.extend(songs(items));
+        // Mixes continue without end.
+        if found.len() == before || (id.starts_with("RD") && found.len() >= 200) {
+            break;
+        }
+        token = next_token(more, items);
+    }
+    Ok(json!({"items": found, "cookies": session.replaced}))
+}
