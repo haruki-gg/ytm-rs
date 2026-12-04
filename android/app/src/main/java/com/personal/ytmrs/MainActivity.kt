@@ -13,10 +13,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +45,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF63D9C4),
+                    onPrimary = Color(0xFF00382F),
+                    secondaryContainer = Color(0xFF1F4A43),
+                    background = Color(0xFF0E1214),
+                    surface = Color(0xFF0E1214),
+                ),
+            ) {
                 Surface(Modifier.fillMaxSize()) { App(controller) }
             }
         }
@@ -86,13 +99,14 @@ private fun App(player: MediaController?) {
     var query by remember { mutableStateOf("") }
     var songs by remember { mutableStateOf(emptyList<Song>()) }
     var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>("Busca una canción") }
+    var message by remember { mutableStateOf<String?>("Busca una canción, artista o video") }
     val now = rememberPlayerState(player)
     var expanded by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val library = remember { LibraryState() }
+    val home = remember { HomeState() }
 
     fun playList(list: List<Song>, index: Int) {
         message = null
@@ -124,12 +138,12 @@ private fun App(player: MediaController?) {
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TabRow(selectedTabIndex = tab) {
-            Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Buscar") })
-            Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Biblioteca") })
-        }
         Column(Modifier.weight(1f)) {
             if (tab == 0) {
+                // The search tab shows playback errors; here they go above the page.
+                now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
+                Home(home, player != null, ::playList)
+            } else if (tab == 1) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -151,6 +165,12 @@ private fun App(player: MediaController?) {
             }
         }
         if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }
+        // The column already keeps clear of the system's bars.
+        NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+            listOf("Inicio" to Icons.Filled.Home, "Buscar" to Icons.Filled.Search, "Biblioteca" to Icons.Filled.LibraryMusic).forEachIndexed { i, (name, icon) ->
+                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
+            }
+        }
     }
 
     if (expanded && player != null && now.item != null) {

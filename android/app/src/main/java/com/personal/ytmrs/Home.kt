@@ -1,0 +1,208 @@
+package com.personal.ytmrs
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Kept while another tab is shown. */
+class HomeState {
+    var signedIn = Account.signedIn()
+    var chip by mutableStateOf<String?>(null)
+    var chips by mutableStateOf(emptyList<Chip>())
+    var page by mutableStateOf<HomePage?>(null)
+    var error by mutableStateOf<String?>(null)
+    var attempt by mutableIntStateOf(0)
+    var open by mutableStateOf<Song?>(null)
+    var songs by mutableStateOf<List<Song>?>(null)
+    val scroll = LazyListState()
+
+    fun reload() {
+        page = null
+        error = null
+        attempt++
+    }
+}
+
+/** The account's playlists as a section; nothing when they can't be read. */
+private fun mine(): Section? {
+    if (!Account.signedIn()) return null
+    val lists = runCatching { Core.account() }.getOrNull().orEmpty()
+    return if (lists.isEmpty()) null else Section("Tus playlists", false, lists.map { Item(it, true) })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
+    // Signing in or out changes what is recommended.
+    LaunchedEffect(Unit) {
+        if (state.signedIn != Account.signedIn()) {
+            state.signedIn = Account.signedIn()
+            state.chip = null
+            state.chips = emptyList()
+            state.open = null
+            state.reload()
+        }
+    }
+    LaunchedEffect(state.chip, state.attempt) {
+        if (state.page != null) return@LaunchedEffect
+        state.error = null
+        try {
+            val chip = state.chip
+            val found = withContext(Dispatchers.IO) {
+                val page = Core.home(chip)
+                val own = if (chip == null) mine() else null
+                if (own == null) page else page.copy(sections = listOf(own) + page.sections)
+            }
+            if (found.chips.isNotEmpty()) state.chips = found.chips
+            state.page = found
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            state.error = e.message
+        }
+    }
+
+    val open = state.open
+    if (open != null) {
+        OpenList(state, open, canPlay, onPlay)
+        return
+    }
+
+    val glow = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), Color.Transparent), endY = 700f)
+    LazyColumn(Modifier.fillMaxSize().background(glow), state = state.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Para ti", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { state.reload() }) { Text("Actualizar") }
+            }
+        }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.chips) { chip ->
+                    FilterChip(
+                        selected = state.chip == chip.params,
+                        onClick = {
+                            state.chip = if (state.chip == chip.params) null else chip.params
+                            state.reload()
+                        },
+                        label = { Text(chip.title) },
+                    )
+                }
+            }
+        }
+        state.error?.let { item { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
+        if (state.page == null && state.error == null) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+        }
+        if (state.page?.sections?.isEmpty() == true) {
+            item { Text("No hay recomendaciones por ahora", Modifier.padding(16.dp)) }
+        }
+        items(state.page?.sections.orEmpty()) { section ->
+            val songs = section.items.filter { !it.isList }.map { it.song }
+            fun select(item: Item) {
+                if (item.isList) {
+                    state.songs = null
+                    state.error = null
+                    state.open = item.song
+                } else if (canPlay) {
+                    onPlay(songs, songs.indexOf(item.song).coerceAtLeast(0))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                if (section.rows && songs.isNotEmpty()) {
+                    OutlinedButton(onClick = { onPlay(songs, 0) }, enabled = canPlay) { Text("Reproducir todo") }
+                }
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (section.rows) {
+                    // Three songs to a column, the next one peeking in.
+                    items(section.items.chunked(3)) { column ->
+                        Column(Modifier.fillParentMaxWidth(0.9f)) {
+                            column.forEach { item -> CompactRow(item.song) { select(item) } }
+                        }
+                    }
+                } else {
+                    items(section.items) { item -> Cover(item.song) { select(item) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactRow(song: Song, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(song.thumbnail, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Cover(song: Song, onClick: () -> Unit) {
+    Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
+        AsyncImage(song.thumbnail, null, Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
+        Text(song.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A playlist's or album's songs, opened from the home page. */
+@Composable
+private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
+    fun close() {
+        state.open = null
+        state.songs = null
+        state.error = null
+    }
+    BackHandler { close() }
+    LaunchedEffect(list.id) {
+        if (state.songs != null) return@LaunchedEffect
+        try {
+            // An album's rows have no covers of their own: they take the album's.
+            state.songs = withContext(Dispatchers.IO) { Core.account(list.id) }
+                .map { if (it.thumbnail.isEmpty()) it.copy(thumbnail = list.thumbnail) else it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            state.error = e.message
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { close() }) { Text("‹ Volver") }
+            Text(list.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        }
+        val songs = state.songs
+        state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        if (songs == null && state.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (songs?.isEmpty() == true) Text("No hay canciones", Modifier.padding(16.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(songs.orEmpty()) { i, song -> SongRow(song, enabled = canPlay) { onPlay(songs.orEmpty(), i) } }
+        }
+    }
+}

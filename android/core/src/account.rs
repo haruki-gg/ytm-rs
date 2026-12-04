@@ -1,4 +1,4 @@
-//! The signed-in library. Requests are signed as in the desktop app's `webmusic`
+//! The home page, and the signed-in library. Requests are signed as in the desktop app's `webmusic`
 //! and the pages read as in its `ytm`. The app owns the cookies: each call takes
 //! the current ones and returns those Google replaced.
 
@@ -62,7 +62,11 @@ impl Session {
 
     async fn open(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Self> {
         static CACHE: Mutex<Option<Info>> = Mutex::new(None);
-        let sapisid = get(cookie, "SAPISID").ok_or_else(|| anyhow::anyhow!(EXPIRED))?.to_owned();
+        let Some(sapisid) = get(cookie, "SAPISID").map(str::to_owned) else {
+            // Signed out: browse as a visitor.
+            let info = Info { sapisid: String::new(), index: "0".into(), page_id: None, visitor_data: String::new(), at: Instant::now() };
+            return Ok(Session { cookie: "SOCS=CAISAiAD".into(), replaced: Vec::new(), info });
+        };
         let cached = CACHE.lock().unwrap().clone().filter(|i| i.sapisid == sapisid && i.at.elapsed() < MAX_AGE);
         let empty = Info { sapisid, index: "0".into(), page_id: None, visitor_data: String::new(), at: Instant::now() };
         let mut session = Session { cookie: cookie.to_owned(), replaced: Vec::new(), info: cached.clone().unwrap_or(empty) };
@@ -126,10 +130,12 @@ impl Session {
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", &web.version)
             .header("X-Goog-Visitor-Id", visitor)
-            .header("X-Goog-AuthUser", &self.info.index)
-            .header("Authorization", self.authorization()?)
             .header("Cookie", &self.cookie)
             .timeout(Duration::from_secs(20));
+        let signed_in = !self.info.sapisid.is_empty();
+        if signed_in {
+            req = req.header("X-Goog-AuthUser", &self.info.index).header("Authorization", self.authorization()?);
+        }
         if let Some(page) = &self.info.page_id {
             req = req.header("X-Goog-PageId", page);
         }
@@ -137,7 +143,7 @@ impl Session {
         self.keep(resp.headers());
         let v: Value = resp.json().await?;
         let signed_out = v["responseContext"]["serviceTrackingParams"].as_array().into_iter().flatten().flat_map(|s| s["params"].as_array().into_iter().flatten()).any(|p| p["key"] == "logged_in" && p["value"] == "0");
-        anyhow::ensure!(!signed_out, EXPIRED);
+        anyhow::ensure!(!(signed_in && signed_out), EXPIRED);
         Ok(v)
     }
 }
@@ -163,6 +169,7 @@ fn card(item: &Value) -> Option<Value> {
 }
 
 pub async fn playlists(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), EXPIRED);
     let mut session = Session::open(http, cookie).await?;
     let v = session.browse(http, json!({"continuation": PLAYLISTS})).await?;
     let mut found = Vec::new();
@@ -190,7 +197,9 @@ fn songs(items: &Value) -> impl Iterator<Item = Value> {
 
 pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
     let mut session = Session::open(http, cookie).await?;
-    let v = session.browse(http, json!({"browseId": format!("VL{id}")})).await?;
+    // An album's page is named by its own id; a playlist's is "VL" and its id.
+    let browse = if id.starts_with("MPRE") { id.to_owned() } else { format!("VL{id}") };
+    let v = session.browse(http, json!({"browseId": browse})).await?;
     let section = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"][0];
     let shelf = if section["musicPlaylistShelfRenderer"].is_null() { &section["musicShelfRenderer"] } else { &section["musicPlaylistShelfRenderer"] };
     let mut found: Vec<Value> = songs(&shelf["contents"]).collect();
@@ -210,4 +219,69 @@ pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow:
         token = next_token(more, items);
     }
     Ok(json!({"items": found, "cookies": session.replaced}))
+}
+
+fn runs_text(v: &Value) -> String {
+    list(&v["runs"]).iter().filter_map(|x| x["text"].as_str()).collect()
+}
+
+/// A song, playlist or album on the home page; other things (artists, channels) are left out.
+fn home_item(item: &Value) -> Option<Value> {
+    if let Some(mut song) = search::song(&item["musicResponsiveListItemRenderer"]) {
+        song["kind"] = "song".into();
+        return Some(song);
+    }
+    let r = &item["musicTwoRowItemRenderer"];
+    let nav = &r["navigationEndpoint"];
+    let (kind, id) = if let Some(video) = nav["watchEndpoint"]["videoId"].as_str() {
+        ("song", video)
+    } else {
+        let browse = nav["browseEndpoint"]["browseId"].as_str()?;
+        match browse.strip_prefix("VL") {
+            Some(playlist) => ("list", playlist),
+            None if browse.starts_with("MPRE") => ("list", browse),
+            None => return None,
+        }
+    };
+    let thumb = list(&r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
+    Some(json!({"kind": kind, "id": id, "title": runs_text(&r["title"]), "subtitle": runs_text(&r["subtitle"]), "thumbnail": thumb}))
+}
+
+fn shelf(section: &Value) -> Option<Value> {
+    let carousel = &section["musicCarouselShelfRenderer"];
+    let items: Vec<Value> = list(&carousel["contents"]).iter().filter_map(home_item).collect();
+    let title = runs_text(&carousel["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
+    // Rows of songs are shown as a list; anything with covers as a carousel.
+    let rows = list(&carousel["contents"]).iter().all(|i| i["musicTwoRowItemRenderer"].is_null());
+    (!items.is_empty()).then(|| json!({"title": title, "rows": rows, "items": items}))
+}
+
+/// The home page's recommendations, filtered by a mood chip's `params` when given.
+pub async fn home(http: &reqwest::Client, cookie: &str, params: Option<&str>) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let mut body = json!({"browseId": "FEmusic_home"});
+    if let Some(p) = params {
+        body["params"] = p.into();
+    }
+    let v = session.browse(http, body).await?;
+    let page = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+    let chips: Vec<Value> = list(&page["header"]["chipCloudRenderer"]["chips"])
+        .iter()
+        .filter_map(|c| {
+            let chip = &c["chipCloudChipRenderer"];
+            let params = chip["navigationEndpoint"]["browseEndpoint"]["params"].as_str()?;
+            Some(json!({"title": runs_text(&chip["text"]), "params": params}))
+        })
+        .collect();
+    let mut sections: Vec<Value> = list(&page["contents"]).iter().filter_map(shelf).collect();
+    let mut token = page["continuations"][0]["nextContinuationData"]["continuation"].as_str().map(str::to_owned);
+    for _ in 0..3 {
+        let Some(t) = token.take() else { break };
+        // A later page failing keeps what has loaded.
+        let Ok(v) = session.browse(http, json!({"continuation": t})).await else { break };
+        let more = &v["continuationContents"]["sectionListContinuation"];
+        sections.extend(list(&more["contents"]).iter().filter_map(shelf));
+        token = more["continuations"][0]["nextContinuationData"]["continuation"].as_str().map(str::to_owned);
+    }
+    Ok(json!({"chips": chips, "sections": sections, "cookies": session.replaced}))
 }

@@ -77,7 +77,7 @@ fn parse(v: &Value) -> Vec<Value> {
 pub fn song(r: &Value) -> Option<Value> {
     let column = |i: usize| r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array();
     let join = |i: usize| column(i).map(|runs| runs.iter().filter_map(|x| x["text"].as_str()).collect::<String>()).unwrap_or_default();
-    let id = r["playlistItemData"]["videoId"].as_str()?;
+    let id = r["playlistItemData"]["videoId"].as_str().or_else(|| column(0)?.iter().find_map(|x| x["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str()))?;
     let title = join(0);
     let thumb = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or_default();
     (!title.is_empty()).then(|| json!({ "id": id, "title": title, "subtitle": join(1), "thumbnail": thumb }))

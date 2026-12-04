@@ -4,6 +4,15 @@ import org.json.JSONObject
 
 data class Song(val id: String, val title: String, val subtitle: String, val thumbnail: String)
 
+data class Chip(val title: String, val params: String)
+
+/** A recommendation: a song, or with [isList] a playlist or album. */
+data class Item(val song: Song, val isList: Boolean)
+
+data class Section(val title: String, val rows: Boolean, val items: List<Item>)
+
+data class HomePage(val chips: List<Chip>, val sections: List<Section>)
+
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
 /** The Rust library. Its calls block: never use them on the main thread. */
@@ -33,6 +42,25 @@ object Core {
         val answer = unwrap(library(request.toString())).getJSONObject("ok")
         Account.keep(answer.getJSONArray("cookies"))
         return parse(answer.getJSONArray("items"))
+    }
+
+    /** The recommendations, filtered by a mood chip's [params] when given. */
+    fun home(params: String?): HomePage {
+        val request = JSONObject().put("cookie", Account.cookie() ?: "").put("home", true)
+        if (params != null) request.put("params", params)
+        val answer = unwrap(library(request.toString())).getJSONObject("ok")
+        Account.keep(answer.getJSONArray("cookies"))
+        val chips = answer.getJSONArray("chips")
+        val sections = answer.getJSONArray("sections")
+        return HomePage(
+            (0 until chips.length()).map { chips.getJSONObject(it).run { Chip(getString("title"), getString("params")) } },
+            (0 until sections.length()).map {
+                val s = sections.getJSONObject(it)
+                val items = s.getJSONArray("items")
+                val songs = parse(items)
+                Section(s.getString("title"), s.getBoolean("rows"), songs.mapIndexed { i, song -> Item(song, items.getJSONObject(i).getString("kind") == "list") })
+            },
+        )
     }
 
     private fun parse(a: org.json.JSONArray): List<Song> {
