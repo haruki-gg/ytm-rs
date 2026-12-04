@@ -234,6 +234,8 @@ private fun App(player: MediaController?) {
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Skipping while paused (from the notification or a headset too) starts the song.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) player?.play()
                 mediaItem?.let {
                     val data = it.mediaMetadata
                     Store.played(Song(it.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), data.artworkUri?.toString().orEmpty()))

@@ -93,14 +93,14 @@ fun rememberLyrics(id: String, title: String, subtitle: String, durationMs: Long
 }
 
 @Composable
-fun LyricsView(lyrics: Lyrics, position: Long, onSeek: (Long) -> Unit) {
+fun LyricsView(lyrics: Lyrics, position: Long, modifier: Modifier = Modifier, onSeek: (Long) -> Unit) {
     when (lyrics) {
         is Lyrics.Loading -> CircularProgressIndicator()
         is Lyrics.Missing -> Text(lyrics.message, textAlign = TextAlign.Center)
         is Lyrics.Found -> {
             val current = if (lyrics.synced) lyrics.lines.indexOfLast { it.at <= position } else -1
             val list = rememberLazyListState()
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val third = constraints.maxHeight / 3
                 LaunchedEffect(lyrics, current) {
                     if (current >= 0 && !list.isScrollInProgress) list.animateScrollToItem(current, -third)

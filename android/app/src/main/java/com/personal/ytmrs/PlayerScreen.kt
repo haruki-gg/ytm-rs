@@ -21,6 +21,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -79,6 +80,21 @@ private fun toggle(player: Player, playing: Boolean) {
     player.play()
 }
 
+/** Skips to the next song and plays it, even when it was paused. */
+private fun skipNext(player: Player) {
+    if (!player.hasNextMediaItem()) return
+    player.seekToNextMediaItem()
+    player.prepare()
+    player.play()
+}
+
+/** Goes back (to the start of this song if it has played a while) and plays, even when paused. */
+private fun skipPrevious(player: Player) {
+    player.seekToPrevious()
+    player.prepare()
+    player.play()
+}
+
 /** YouTube's thumbnail addresses name their size: ask for a big one. */
 private fun large(url: String?) = url?.replace(Regex("=w\\d+-h\\d+"), "=w720-h720")
 
@@ -99,7 +115,7 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
             IconButton(onClick = { toggle(player, state.playing) }) {
                 Icon(if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir o pausar")
             }
-            IconButton(onClick = { player.seekToNext() }) { Icon(Icons.Filled.SkipNext, "Siguiente") }
+            IconButton(onClick = { skipNext(player) }) { Icon(Icons.Filled.SkipNext, "Siguiente") }
         }
       }
     }
@@ -136,6 +152,31 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
         }
     }
 
+    // On the lyrics, pulling down goes back to the cover; scrolling up still moves the lyrics.
+    val lyricsPull = remember { floatArrayOf(0f) }
+    val closeLyrics = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y < 0f) {
+                    lyricsPull[0] = 0f
+                } else if (available.y > 0f) {
+                    lyricsPull[0] += available.y
+                    if (lyricsPull[0] > 140f) {
+                        lyricsPull[0] = 0f
+                        view = View.Cover
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                lyricsPull[0] = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+
     // A Surface takes the touches, so none reach the search screen underneath.
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -158,9 +199,9 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                         onDragEnd = {
                             if (abs(dx) > abs(dy)) {
                                 if (dx < -reach) {
-                                    if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                                    skipNext(player)
                                 } else if (dx > reach) {
-                                    if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else player.seekTo(0L)
+                                    skipPrevious(player)
                                 }
                             } else if (dy < -reach) {
                                 view = View.Queue
@@ -186,7 +227,7 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (view == View.Lyrics) {
-                    LyricsView(lyrics, progress.position) {
+                    LyricsView(lyrics, progress.position, Modifier.nestedScroll(closeLyrics)) {
                         progress.position = it
                         player.seekTo(it)
                     }
@@ -226,11 +267,11 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                 IconButton(onClick = { player.shuffleModeEnabled = !state.shuffle }) {
                     Icon(Icons.Filled.Shuffle, "Aleatorio", tint = if (state.shuffle) on else off)
                 }
-                IconButton(onClick = { player.seekToPrevious() }) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(36.dp)) }
+                IconButton(onClick = { skipPrevious(player) }) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(36.dp)) }
                 FilledIconButton(onClick = { toggle(player, state.playing) }, modifier = Modifier.size(72.dp)) {
                     Icon(if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir o pausar", Modifier.size(40.dp))
                 }
-                IconButton(onClick = { player.seekToNext() }) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(36.dp)) }
+                IconButton(onClick = { skipNext(player) }) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(36.dp)) }
                 IconButton(onClick = {
                     player.repeatMode = when (state.repeat) {
                         Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
