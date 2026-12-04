@@ -36,7 +36,11 @@ data class ImportProgress(
     val found: Int,
     val missing: List<Track> = emptyList(),
     val finished: Boolean = false,
+    val results: List<String> = emptyList(),
 )
+
+/** A list to import: [load] reads its songs when its turn comes. [asLiked] gives likes instead of a playlist. */
+class ImportEntry(val name: String, val count: Int, val asLiked: Boolean, val load: () -> List<Track>)
 
 /**
  * Brings Spotify lists into the YouTube Music account: each song is looked up by title and
@@ -211,77 +215,106 @@ object SpotifyImport {
         job?.cancel()
     }
 
-    /** Looks every song up, then saves what was found as a playlist, or as likes. */
-    fun start(context: Context, source: Source, asLiked: Boolean) {
-        if (running) return
-        val total = source.tracks.size
-        progress = ImportProgress(source.name, "Buscando canciones", total, 0, 0)
+    private class Outcome(val line: String, val found: Int, val missing: List<Track>)
+
+    fun start(source: Source, asLiked: Boolean) {
+        startMany(listOf(ImportEntry(source.name, source.tracks.size, asLiked) { source.tracks }))
+    }
+
+    /** Imports lists one after another; a list that fails does not stop the rest. */
+    fun startMany(entries: List<ImportEntry>) {
+        if (running || entries.isEmpty()) return
+        progress = ImportProgress(entries.first().name, "Leyendo la lista", entries.first().count, 0, 0)
         job = scope.launch {
-            val matched = arrayOfNulls<Song>(total)
-            var done = 0
+            val lines = mutableListOf<String>()
+            val missing = mutableListOf<Track>()
+            var total = 0
             var found = 0
-            var failed: String? = null
             try {
-                coroutineScope {
-                    val gate = Semaphore(3)
-                    source.tracks.forEachIndexed { i, track ->
-                        launch {
-                            gate.withPermit {
-                                val song = try {
-                                    val results = withContext(Dispatchers.IO) { Core.songs("${track.title} ${track.artist}".trim()) }
-                                    pick(track, results)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    null
-                                }
-                                matched[i] = song
-                                done++
-                                if (song != null) found++
-                                progress = ImportProgress(source.name, "Buscando canciones", total, done, found)
-                            }
-                        }
+                for ((n, entry) in entries.withIndex()) {
+                    val label = if (entries.size > 1) "${entry.name} (${n + 1}/${entries.size})" else entry.name
+                    progress = ImportProgress(label, "Leyendo la lista", entry.count, 0, 0, results = lines.toList())
+                    val line = try {
+                        val tracks = withContext(Dispatchers.IO) { entry.load() }
+                        total += tracks.size
+                        val outcome = processList(label, Source(entry.name, tracks), entry.asLiked, lines)
+                        found += outcome.found
+                        missing += outcome.missing
+                        outcome.line
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "✗ ${entry.name}: ${e.message}"
                     }
+                    lines += line
                 }
-                val songs = matched.filterNotNull().distinctBy { it.id }
-                val missing = source.tracks.filterIndexed { i, _ -> matched[i] == null }
-                if (songs.isEmpty()) throw IOException("No encontré ninguna de las canciones en YouTube Music")
-                progress = ImportProgress(source.name, "Guardando en YouTube Music", total, done, found, missing)
-                if (asLiked) {
-                    var liked = 0
-                    coroutineScope {
-                        val gate = Semaphore(2)
-                        songs.forEach { song ->
-                            launch {
-                                gate.withPermit {
-                                    try {
-                                        withContext(Dispatchers.IO) { Core.change("like", song.id) }
-                                        Store.setLiked(song, true)
-                                        liked++
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        // One refused like does not stop the rest.
-                                    }
-                                    progress = ImportProgress(source.name, "Guardando en YouTube Music", total, done, found, missing)
-                                }
-                            }
-                        }
-                    }
-                    if (liked == 0) throw IOException("YouTube no aceptó los me gusta")
-                    progress = ImportProgress(source.name, "Listo: $liked canciones en Música que te gustó", total, done, found, missing, finished = true)
-                } else {
-                    withContext(Dispatchers.IO) { Core.createPlaylist(source.name, songs.map { it.id }) }
-                    progress = ImportProgress(source.name, "Listo: playlist creada con ${songs.size} canciones", total, done, found, missing, finished = true)
-                }
+                progress = ImportProgress("Importación", "Terminó", total, total, found, missing, true, lines.toList())
             } catch (e: CancellationException) {
-                progress = ImportProgress(source.name, "Importación cancelada", total, done, found, finished = true)
+                progress = ImportProgress("Importación", "Importación cancelada", total, total, found, missing, true, lines.toList())
                 throw e
-            } catch (e: Exception) {
-                failed = e.message ?: "Falló la importación"
-                progress = ImportProgress(source.name, "No se pudo importar: $failed", total, done, found, finished = true)
             }
         }
+    }
+
+    /** Looks every song up, then saves what was found as a playlist, or as likes. */
+    private suspend fun processList(label: String, source: Source, asLiked: Boolean, lines: List<String>): Outcome {
+        val total = source.tracks.size
+        if (total == 0) throw IOException("la lista está vacía")
+        val matched = arrayOfNulls<Song>(total)
+        var done = 0
+        var found = 0
+        coroutineScope {
+            val gate = Semaphore(3)
+            source.tracks.forEachIndexed { i, track ->
+                launch {
+                    gate.withPermit {
+                        val song = try {
+                            val results = withContext(Dispatchers.IO) { Core.songs("${track.title} ${track.artist}".trim()) }
+                            pick(track, results)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                        matched[i] = song
+                        done++
+                        if (song != null) found++
+                        progress = ImportProgress(label, "Buscando canciones", total, done, found, results = lines.toList())
+                    }
+                }
+            }
+        }
+        val songs = matched.filterNotNull().distinctBy { it.id }
+        val missing = source.tracks.filterIndexed { i, _ -> matched[i] == null }
+        if (songs.isEmpty()) throw IOException("no encontré ninguna canción en YouTube Music")
+        progress = ImportProgress(label, "Guardando en YouTube Music", total, done, found, results = lines.toList())
+        val line = if (asLiked) {
+            var liked = 0
+            coroutineScope {
+                val gate = Semaphore(2)
+                songs.forEach { song ->
+                    launch {
+                        gate.withPermit {
+                            try {
+                                withContext(Dispatchers.IO) { Core.change("like", song.id) }
+                                Store.setLiked(song, true)
+                                liked++
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // One refused like does not stop the rest.
+                            }
+                        }
+                    }
+                }
+            }
+            if (liked == 0) throw IOException("YouTube no aceptó los me gusta")
+            "✓ ${source.name}: $liked me gusta"
+        } else {
+            withContext(Dispatchers.IO) { Core.createPlaylist(source.name, songs.map { it.id }) }
+            "✓ ${source.name}: playlist con ${songs.size} canciones"
+        }
+        return Outcome(line + if (missing.isNotEmpty()) " (${missing.size} sin coincidencia)" else "", found, missing)
     }
 
     fun dismiss() {

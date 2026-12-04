@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Store.init(this)
         Downloads.init(this)
+        SpotifyAuth.init(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
