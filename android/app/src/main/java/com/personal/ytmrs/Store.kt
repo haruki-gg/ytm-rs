@@ -11,6 +11,9 @@ import org.json.JSONObject
 /** The main artist of a row whose second line reads "Artists • Album • 3:22". */
 fun Song.artistName() = subtitle.substringBefore(" • ").trim()
 
+/** A playlist or album rather than a song: video IDs are always 11 characters long. */
+fun Song.isList() = id.length != 11
+
 /** What is kept on this phone only: shortcuts, downloads and what not to recommend. */
 object Store {
     private var prefs: SharedPreferences? = null

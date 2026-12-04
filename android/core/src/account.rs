@@ -342,29 +342,36 @@ pub async fn song_info(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow
             (page == kind).then(|| json!({"id": browse["browseId"], "name": run["text"]}))
         })
     };
-    let save = list(&own["menu"]["menuRenderer"]["items"]).iter().find_map(|i| {
-        let toggle = &i["toggleMenuServiceItemRenderer"];
-        let icon = toggle["defaultIcon"]["iconType"].as_str()?;
-        (icon == "LIBRARY_ADD" || icon == "BOOKMARK_BORDER").then(|| toggle["defaultServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()).flatten()
-    });
+    // The library toggle's token: adds the song when it is not saved, removes it when it is.
+    let token = |wanted: &[&str]| {
+        list(&own["menu"]["menuRenderer"]["items"]).iter().find_map(|i| {
+            let toggle = &i["toggleMenuServiceItemRenderer"];
+            let icon = toggle["defaultIcon"]["iconType"].as_str()?;
+            wanted.contains(&icon).then(|| toggle["defaultServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()).flatten()
+        })
+    };
+    let save = token(&["LIBRARY_ADD", "BOOKMARK_BORDER"]);
+    let unsave = token(&["LIBRARY_SAVED", "BOOKMARK"]);
     let mix: Vec<Value> = entries.iter().filter_map(|e| panel_song(e)).filter(|s| s["id"] != id).collect();
     let (artist, album) = (link("MUSIC_PAGE_TYPE_ARTIST"), link("MUSIC_PAGE_TYPE_ALBUM"));
-    Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "cookies": session.replaced}))
+    Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "unsave": unsave, "cookies": session.replaced}))
 }
 
-/// A change to the account: `like`, `unlike`, `save` (a library token) or `add` (to a playlist).
-pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, target: &str) -> anyhow::Result<Value> {
+/// A change to the account: `like`, `unlike`, `save` or `unsave` (a library token), `add` (to a
+/// playlist) or `remove` (from the playlist `target`, by the song's `set_id` in it).
+pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, target: &str, set_id: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(get(cookie, "SAPISID").is_some(), "Inicia sesión en Biblioteca para usar esta opción");
     let mut session = Session::open(http, cookie).await?;
     let (endpoint, body) = match kind {
         "like" => ("like/like", json!({"target": {"videoId": id}})),
         "unlike" => ("like/removelike", json!({"target": {"videoId": id}})),
-        "save" => ("feedback", json!({"feedbackTokens": [target]})),
+        "save" | "unsave" => ("feedback", json!({"feedbackTokens": [target]})),
+        "remove" => ("browse/edit_playlist", json!({"playlistId": target, "actions": [{"action": "ACTION_REMOVE_VIDEO", "removedVideoId": id, "setVideoId": set_id}]})),
         "add" => ("browse/edit_playlist", json!({"playlistId": target, "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": id}]})),
         _ => anyhow::bail!("unknown change"),
     };
     let v = session.call(http, endpoint, body).await?;
-    let refused = v["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) || (kind == "save" && v["feedbackResponses"][0]["isProcessed"] != true);
+    let refused = v["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) || ((kind == "save" || kind == "unsave") && v["feedbackResponses"][0]["isProcessed"] != true);
     anyhow::ensure!(!refused, "YouTube no aceptó el cambio (¿la canción ya está o la lista no es tuya?)");
     Ok(json!({"cookies": session.replaced}))
 }

@@ -27,11 +27,21 @@ import kotlinx.coroutines.withContext
 /** The song whose options are open, from whichever screen. */
 object SongMenu {
     var song by mutableStateOf<Song?>(null)
+    /** The playlist the song was opened from, if any: it adds "remove from playlist". */
+    var from by mutableStateOf<PlaylistRef?>(null)
+
+    fun open(song: Song, from: PlaylistRef? = null) {
+        this.from = from
+        this.song = song
+    }
 }
 
+/** A playlist that is open; [onRemoved] is told when one of its songs is taken out. */
+class PlaylistRef(val id: String, val onRemoved: (Song) -> Unit)
+
 @Composable
-fun MoreButton(song: Song) {
-    IconButton(onClick = { SongMenu.song = song }) { Icon(Icons.Filled.MoreVert, "Opciones") }
+fun MoreButton(song: Song, from: PlaylistRef? = null) {
+    IconButton(onClick = { SongMenu.open(song, from) }) { Icon(Icons.Filled.MoreVert, "Opciones") }
 }
 
 private fun share(context: Context, song: Song) {
@@ -54,9 +64,10 @@ fun SongSheet(
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
+    val from = SongMenu.from
     var info by remember(song.id) { mutableStateOf<SongInfo?>(null) }
     var failed by remember(song.id) { mutableStateOf<String?>(null) }
-    var liked by remember(song.id) { mutableStateOf(false) }
+    var liked by remember(song.id) { mutableStateOf(from?.id == "LM") }
     var playlists by remember(song.id) { mutableStateOf<List<Song>?>(null) }
     var picking by remember(song.id) { mutableStateOf(false) }
     var busy by remember(song.id) { mutableStateOf(false) }
@@ -64,13 +75,14 @@ fun SongSheet(
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
     fun close() {
         SongMenu.song = null
+        SongMenu.from = null
     }
-    fun change(done: String, kind: String, target: String = "", after: () -> Unit) {
+    fun change(done: String, kind: String, target: String = "", setId: String = "", after: () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { Core.change(kind, song.id, target) }
+                withContext(Dispatchers.IO) { Core.change(kind, song.id, target, setId) }
                 say(done)
                 after()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -152,14 +164,29 @@ fun SongSheet(
                 onQueue(song)
                 close()
             }
-            Option(Icons.Filled.BookmarkBorder, "Guardar en la biblioteca", found != null) {
-                val token = found?.saveToken
+            val inLibrary = found?.unsaveToken != null
+            Option(
+                if (inLibrary) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                if (inLibrary) "Quitar de la biblioteca" else "Guardar en la biblioteca",
+                found != null,
+            ) {
+                val token = if (inLibrary) found?.unsaveToken else found?.saveToken
                 if (!Account.signedIn()) {
                     say("Inicia sesión en Biblioteca para usar esta opción")
                 } else if (token == null) {
                     say("Ya está guardada o YouTube no permite guardarla")
                 } else {
-                    change("Guardada en tu biblioteca", "save", token) { close() }
+                    change(if (inLibrary) "Quitada de tu biblioteca" else "Guardada en tu biblioteca", if (inLibrary) "unsave" else "save", token) { close() }
+                }
+            }
+            // Only in a playlist that is the account's own: Liked Music is the thumb's job.
+            if (from != null && (from.id == "LM" || song.setId != null)) {
+                Option(Icons.Filled.Delete, "Quitar de la playlist") {
+                    if (from.id == "LM") {
+                        change("Quitaste tu me gusta", "unlike") { from.onRemoved(song); close() }
+                    } else {
+                        change("Quitada de la playlist", "remove", from.id, song.setId.orEmpty()) { from.onRemoved(song); close() }
+                    }
                 }
             }
             val saved = Store.downloads.any { it.id == song.id }
@@ -209,7 +236,7 @@ private fun RowScope.Tile(icon: ImageVector, label: String, enabled: Boolean, on
 }
 
 @Composable
-private fun Option(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Option(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f)
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = color)

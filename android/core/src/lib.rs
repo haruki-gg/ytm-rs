@@ -93,7 +93,7 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         if let Some(id) = request["song"].as_str() {
             return runtime().block_on(async {
                 match request["change"].as_str() {
-                    Some(kind) => account::change(http(), cookie, kind, id, request["target"].as_str().unwrap_or_default()).await,
+                    Some(kind) => account::change(http(), cookie, kind, id, request["target"].as_str().unwrap_or_default(), request["setId"].as_str().unwrap_or_default()).await,
                     None => account::song_info(http(), cookie, id).await,
                 }
             });

@@ -41,7 +41,7 @@ class LibraryState {
 }
 
 @Composable
-fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
+fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -94,7 +94,24 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         state.songs = null
         state.error = null
     }
-    if (open != null) BackHandler { close() }
+    if (open != null) {
+        BackHandler { close() }
+        PlaylistPage(
+            list = open,
+            songs = state.songs,
+            error = state.error,
+            canPlay = canPlay,
+            onPlay = onPlay,
+            onEnqueue = onEnqueue,
+            onBack = { close() },
+            onRefresh = {
+                state.songs = null
+                state.attempt++
+            },
+            onRemoved = { gone -> state.songs = state.songs?.filter { it !== gone } },
+        )
+        return
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

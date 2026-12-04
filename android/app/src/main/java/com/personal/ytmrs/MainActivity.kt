@@ -9,6 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -77,12 +80,13 @@ private fun Song.toMediaItem() = MediaItem.Builder()
     .build()
 
 @Composable
-fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, onClick: () -> Unit) {
+fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, from: PlaylistRef? = null, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(52.dp)) },
-        trailingContent = if (menu) ({ MoreButton(song) }) else null,
+        leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
+        trailingContent = if (menu) ({ MoreButton(song, from) }) else null,
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
     )
 }
@@ -118,13 +122,27 @@ private fun App(player: MediaController?) {
         }
     }
 
+    /** Adds a whole list to the queue, right after the current song or at its end. */
+    fun enqueueAll(songs: List<Song>, next: Boolean) {
+        if (songs.isEmpty()) return
+        player?.run {
+            if (mediaItemCount == 0) {
+                playList(songs, 0)
+            } else if (next) {
+                addMediaItems(currentMediaItemIndex + 1, songs.map { it.toMediaItem() })
+            } else {
+                addMediaItems(songs.map { it.toMediaItem() })
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.weight(1f)) {
             now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
-                0 -> Home(home, player != null, ::playList)
+                0 -> Home(home, player != null, ::playList, ::enqueueAll)
                 1 -> SearchScreen(search, player != null, ::playList)
-                else -> Library(library, player != null, ::playList)
+                else -> Library(library, player != null, ::playList, ::enqueueAll)
             }
         }
         if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }

@@ -27,6 +27,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val PINS = "Accesos directos"
+
 /** Kept while another tab is shown. */
 class HomeState {
     var signedIn = Account.signedIn()
@@ -55,7 +57,7 @@ private fun mine(): Section? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
+fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
     // Signing in or out changes what is recommended.
     LaunchedEffect(Unit) {
         if (state.signedIn != Account.signedIn()) {
@@ -87,7 +89,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
 
     val open = state.open
     if (open != null) {
-        OpenList(state, open, canPlay, onPlay)
+        OpenList(state, open, canPlay, onPlay, onEnqueue)
         return
     }
 
@@ -120,7 +122,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
         if (state.page?.sections?.isEmpty() == true) {
             item { Text("No hay recomendaciones por ahora", Modifier.padding(16.dp)) }
         }
-        val pinned = if (Store.pins.isEmpty()) emptyList() else listOf(Section("Accesos directos", false, Store.pins.map { Item(it, false) }))
+        val pinned = if (Store.pins.isEmpty()) emptyList() else listOf(Section(PINS, false, Store.pins.map { Item(it, it.isList()) }))
         val shown = (pinned + state.page?.sections.orEmpty().map { s ->
             s.copy(items = s.items.filter { it.isList || Store.recommended(it.song) })
         }).filter { it.items.isNotEmpty() }
@@ -135,22 +137,29 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
                     onPlay(songs, songs.indexOf(item.song).coerceAtLeast(0))
                 }
             }
+            // Songs go in rows, three or four to a column; covers are for albums and playlists
+            // (and for the shortcuts).
+            val rowsOfSongs = section.title != PINS && songs.isNotEmpty()
+            val covers = if (rowsOfSongs) section.items.filter { it.isList } else section.items
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                if (section.rows && songs.isNotEmpty()) {
+                if (rowsOfSongs) {
                     OutlinedButton(onClick = { onPlay(songs, 0) }, enabled = canPlay) { Text("Reproducir todo") }
                 }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (section.rows) {
-                    // Three songs to a column, the next one peeking in.
-                    items(section.items.chunked(3)) { column ->
+            if (rowsOfSongs) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Four songs to a column, the next one peeking in.
+                    items(section.items.filter { !it.isList }.chunked(4)) { column ->
                         Column(Modifier.fillParentMaxWidth(0.9f)) {
                             column.forEach { item -> CompactRow(item.song) { select(item) } }
                         }
                     }
-                } else {
-                    items(section.items) { item ->
+                }
+            }
+            if (covers.isNotEmpty()) {
+                LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (rowsOfSongs) 12.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(covers) { item ->
                         // Holding a song's cover opens its options.
                         Cover(item.song, if (item.isList) null else ({ SongMenu.song = item.song })) { select(item) }
                     }
@@ -163,7 +172,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) 
 @Composable
 private fun CompactRow(song: Song, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        AsyncImage(song.thumbnail, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+        AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,7 +193,7 @@ fun Cover(song: Song, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
 
 /** A playlist's or album's songs, opened from the home page. */
 @Composable
-private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit) {
+private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
     fun close() {
         state.open = null
         state.songs = null
@@ -193,6 +202,7 @@ private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (Li
     BackHandler { close() }
     LaunchedEffect(list.id, state.songs == null) {
         if (state.songs != null) return@LaunchedEffect
+        state.error = null
         try {
             // An album's rows have no covers of their own: they take the album's.
             state.songs = withContext(Dispatchers.IO) { Core.account(list.id) }
@@ -203,17 +213,15 @@ private fun OpenList(state: HomeState, list: Song, canPlay: Boolean, onPlay: (Li
             state.error = e.message
         }
     }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { close() }) { Text("‹ Volver") }
-            Text(list.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-        }
-        val songs = state.songs
-        state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-        if (songs == null && state.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (songs?.isEmpty() == true) Text("No hay canciones", Modifier.padding(16.dp))
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(songs.orEmpty()) { i, song -> SongRow(song, enabled = canPlay) { onPlay(songs.orEmpty(), i) } }
-        }
-    }
+    PlaylistPage(
+        list = list,
+        songs = state.songs,
+        error = state.error,
+        canPlay = canPlay,
+        onPlay = onPlay,
+        onEnqueue = onEnqueue,
+        onBack = { close() },
+        onRefresh = { state.songs = null },
+        onRemoved = { gone -> state.songs = state.songs?.filter { it !== gone } },
+    )
 }

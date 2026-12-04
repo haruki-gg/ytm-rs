@@ -2,7 +2,8 @@ package com.personal.ytmrs
 
 import org.json.JSONObject
 
-data class Song(val id: String, val title: String, val subtitle: String, val thumbnail: String)
+/** [setId] is this song's place in a playlist the account can edit. */
+data class Song(val id: String, val title: String, val subtitle: String, val thumbnail: String, val setId: String? = null)
 
 data class Chip(val title: String, val params: String)
 
@@ -21,7 +22,7 @@ data class Artist(val name: String, val listeners: String, val thumbnail: String
 /** An artist's or album's page. */
 data class Link(val id: String, val name: String)
 
-data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?)
+data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?, val unsaveToken: String?)
 
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
@@ -96,12 +97,12 @@ object Core {
     fun songInfo(id: String): SongInfo {
         val a = signed(JSONObject().put("song", id))
         fun link(key: String) = a.optJSONObject(key)?.let { Link(it.getString("id"), it.getString("name")) }
-        return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"))
+        return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"), if (a.isNull("unsave")) null else a.getString("unsave"))
     }
 
-    /** `like`, `unlike`, `save` (with the library token) or `add` (with a playlist's id). */
-    fun change(kind: String, id: String, target: String = "") {
-        signed(JSONObject().put("song", id).put("change", kind).put("target", target))
+    /** `like`, `unlike`, `save`/`unsave` (with the library token), `add` (with a playlist's id) or `remove` (with its id and [setId]). */
+    fun change(kind: String, id: String, target: String = "", setId: String = "") {
+        signed(JSONObject().put("song", id).put("change", kind).put("target", target).put("setId", setId))
     }
 
     private fun sections(a: org.json.JSONArray): List<Section> = List(a.length()) { n ->
@@ -114,7 +115,7 @@ object Core {
     private fun parse(a: org.json.JSONArray): List<Song> {
         return (0 until a.length()).map {
             val s = a.getJSONObject(it)
-            Song(s.getString("id"), s.getString("title"), s.getString("subtitle"), s.getString("thumbnail"))
+            Song(s.getString("id"), s.getString("title"), s.getString("subtitle"), s.getString("thumbnail"), if (s.isNull("setId")) null else s.getString("setId"))
         }
     }
 
