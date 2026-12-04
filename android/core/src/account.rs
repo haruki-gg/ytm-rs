@@ -285,3 +285,27 @@ pub async fn home(http: &reqwest::Client, cookie: &str, params: Option<&str>) ->
     }
     Ok(json!({"chips": chips, "sections": sections, "cookies": session.replaced}))
 }
+
+/// An artist's page: who they are, their top songs and their shelves of releases.
+pub async fn artist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let v = session.browse(http, json!({"browseId": id})).await?;
+    let immersive = &v["header"]["musicImmersiveHeaderRenderer"];
+    let header = if immersive.is_null() { &v["header"]["musicVisualHeaderRenderer"] } else { immersive };
+    let thumb = list(&header["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
+    let page = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    let top = list(page).iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null());
+    let top_songs: Vec<Value> = top.map(|s| songs(&s["contents"]).collect()).unwrap_or_default();
+    // The list of all their songs, which the top ones' title links to.
+    let all = top.and_then(|s| s["title"]["runs"][0]["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()).and_then(|b| b.strip_prefix("VL"));
+    let sections: Vec<Value> = list(page).iter().filter_map(shelf).collect();
+    Ok(json!({
+        "name": runs_text(&header["title"]),
+        "listeners": runs_text(&header["monthlyListenerCount"]),
+        "thumbnail": thumb,
+        "songs": top_songs,
+        "allSongs": all,
+        "sections": sections,
+        "cookies": session.replaced,
+    }))
+}

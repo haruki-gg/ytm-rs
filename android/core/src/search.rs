@@ -10,6 +10,7 @@ const ORIGIN: &str = "https://music.youtube.com";
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const CONSENT: &str = "SOCS=CAISAiAD";
 const FALLBACK_VERSION: &str = "1.20261006.10.00";
+const ARTISTS: &str = "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
 const SONGS: &str = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
 
 #[derive(Clone)]
@@ -37,15 +38,12 @@ pub async fn web(http: &reqwest::Client, fresh: bool) -> anyhow::Result<Web> {
     Ok(w)
 }
 
-pub async fn songs(http: &reqwest::Client, query: &str) -> anyhow::Result<Value> {
+/// An anonymous request, so what is typed stays out of the account's search history.
+async fn post(http: &reqwest::Client, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
     let web = web(http, false).await?;
-    let body = json!({
-        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": web.version, "visitorData": web.visitor_data, "hl": "es-419", "gl": "MX"}},
-        "query": query,
-        "params": SONGS,
-    });
-    let resp: Value = http
-        .post(format!("{ORIGIN}/youtubei/v1/search?prettyPrint=false"))
+    body["context"] = json!({"client": {"clientName": "WEB_REMIX", "clientVersion": web.version, "visitorData": web.visitor_data, "hl": "es-419", "gl": "MX"}});
+    Ok(http
+        .post(format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false"))
         .header("User-Agent", UA)
         .header("Origin", ORIGIN)
         .header("Referer", ORIGIN)
@@ -59,19 +57,50 @@ pub async fn songs(http: &reqwest::Client, query: &str) -> anyhow::Result<Value>
         .await?
         .error_for_status()?
         .json()
-        .await?;
-    Ok(Value::Array(parse(&resp)))
+        .await?)
 }
 
-fn parse(v: &Value) -> Vec<Value> {
-    let sections = v["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"].as_array();
-    sections
+pub async fn songs(http: &reqwest::Client, query: &str) -> anyhow::Result<Value> {
+    let resp = post(http, "search", json!({"query": query, "params": SONGS})).await?;
+    Ok(Value::Array(rows(&resp).filter_map(song).collect()))
+}
+
+async fn artists(http: &reqwest::Client, query: &str) -> anyhow::Result<Vec<Value>> {
+    let resp = post(http, "search", json!({"query": query, "params": ARTISTS})).await?;
+    Ok(rows(&resp).filter_map(artist_row).collect())
+}
+
+async fn suggestions(http: &reqwest::Client, query: &str) -> anyhow::Result<Vec<String>> {
+    let resp = post(http, "music/get_search_suggestions", json!({"input": query})).await?;
+    let found = resp["contents"][0]["searchSuggestionsSectionRenderer"]["contents"].as_array();
+    Ok(found
         .into_iter()
         .flatten()
-        .filter_map(|s| s["musicShelfRenderer"]["contents"].as_array())
-        .flatten()
-        .filter_map(|item| song(&item["musicResponsiveListItemRenderer"]))
-        .collect()
+        .filter_map(|s| s["searchSuggestionRenderer"]["suggestion"]["runs"].as_array())
+        .map(|runs| runs.iter().filter_map(|x| x["text"].as_str()).collect())
+        .collect())
+}
+
+/// What a search box shows while typing: all three at once. Songs are what matters:
+/// the rest is left empty if it fails.
+pub async fn live(http: &reqwest::Client, query: &str) -> anyhow::Result<Value> {
+    // First, so the three don't each read music.youtube.com for a visitor ID.
+    web(http, false).await?;
+    let (songs, artists, suggestions) = tokio::join!(songs(http, query), artists(http, query), suggestions(http, query));
+    Ok(json!({"songs": songs?, "artists": artists.unwrap_or_default(), "suggestions": suggestions.unwrap_or_default()}))
+}
+
+fn artist_row(r: &Value) -> Option<Value> {
+    let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
+    let join = |i: usize| r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array().map(|runs| runs.iter().filter_map(|x| x["text"].as_str()).collect::<String>()).unwrap_or_default();
+    let thumb = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or_default();
+    Some(json!({"id": id, "title": join(0), "subtitle": join(1), "thumbnail": thumb}))
+}
+
+/// A filtered search's rows.
+fn rows(v: &Value) -> impl Iterator<Item = &Value> {
+    let sections = v["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"].as_array();
+    sections.into_iter().flatten().filter_map(|s| s["musicShelfRenderer"]["contents"].as_array()).flatten().map(|item| &item["musicResponsiveListItemRenderer"])
 }
 
 pub fn song(r: &Value) -> Option<Value> {

@@ -9,10 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -22,8 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -33,9 +27,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var future: ListenableFuture<MediaController>? = null
@@ -96,20 +87,14 @@ fun SongRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun App(player: MediaController?) {
-    var query by remember { mutableStateOf("") }
-    var songs by remember { mutableStateOf(emptyList<Song>()) }
-    var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>("Busca una canción, artista o video") }
     val now = rememberPlayerState(player)
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val library = remember { LibraryState() }
     val home = remember { HomeState() }
+    val search = remember { SearchState() }
 
     fun playList(list: List<Song>, index: Int) {
-        message = null
         player?.run {
             setMediaItems(list.map { it.toMediaItem() }, index, 0L)
             prepare()
@@ -117,51 +102,26 @@ private fun App(player: MediaController?) {
         }
     }
 
-    LaunchedEffect(now.error) {
-        now.error?.let { message = "No se pudo reproducir: $it" }
-    }
-
-    fun search() {
-        if (query.isBlank() || loading) return
-        focus.clearFocus()
-        loading = true
-        message = null
-        scope.launch {
-            try {
-                songs = withContext(Dispatchers.IO) { Core.songs(query) }
-                if (songs.isEmpty()) message = "Sin resultados"
-            } catch (e: Exception) {
-                message = "Error: ${e.message}"
+    /** Adds a song to the queue, right after the current one or at its end. */
+    fun enqueue(song: Song, next: Boolean) {
+        player?.run {
+            if (mediaItemCount == 0) {
+                playList(listOf(song), 0)
+            } else if (next) {
+                addMediaItem(currentMediaItemIndex + 1, song.toMediaItem())
+            } else {
+                addMediaItem(song.toMediaItem())
             }
-            loading = false
         }
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.weight(1f)) {
-            if (tab == 0) {
-                // The search tab shows playback errors; here they go above the page.
-                now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
-                Home(home, player != null, ::playList)
-            } else if (tab == 1) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Buscar en YouTube Music") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }),
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                )
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                LazyColumn(Modifier.weight(1f)) {
-                    itemsIndexed(songs) { index, song ->
-                        SongRow(song, enabled = player != null) { playList(songs, index) }
-                    }
-                }
-            } else {
-                Library(library, player != null, ::playList)
+            now.error?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
+            when (tab) {
+                0 -> Home(home, player != null, ::playList)
+                1 -> SearchScreen(search, player != null, ::playList, { enqueue(it, true) }, { enqueue(it, false) })
+                else -> Library(library, player != null, ::playList)
             }
         }
         if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }

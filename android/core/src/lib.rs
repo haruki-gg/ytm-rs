@@ -84,6 +84,12 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
     reply(&mut env, request, |text| {
         let request: Value = serde_json::from_str(&text)?;
         let cookie = request["cookie"].as_str().unwrap_or_default();
+        if let Some(query) = request["live"].as_str() {
+            return runtime().block_on(search::live(http(), query));
+        }
+        if let Some(id) = request["artist"].as_str() {
+            return runtime().block_on(account::artist(http(), cookie, id));
+        }
         if request["home"].as_bool() == Some(true) {
             return runtime().block_on(account::home(http(), cookie, request["params"].as_str()));
         }

@@ -163,7 +163,7 @@ private fun CompactRow(song: Song, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Cover(song: Song, onClick: () -> Unit) {
+fun Cover(song: Song, onClick: () -> Unit) {
     Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
         AsyncImage(song.thumbnail, null, Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
         Text(song.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)

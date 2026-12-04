@@ -13,6 +13,11 @@ data class Section(val title: String, val rows: Boolean, val items: List<Item>)
 
 data class HomePage(val chips: List<Chip>, val sections: List<Section>)
 
+/** What the search box shows for the words typed so far. */
+data class Results(val suggestions: List<String>, val artists: List<Song>, val songs: List<Song>)
+
+data class Artist(val name: String, val listeners: String, val thumbnail: String, val songs: List<Song>, val allSongs: String?, val sections: List<Section>)
+
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
 /** The Rust library. Its calls block: never use them on the main thread. */
@@ -51,16 +56,37 @@ object Core {
         val answer = unwrap(library(request.toString())).getJSONObject("ok")
         Account.keep(answer.getJSONArray("cookies"))
         val chips = answer.getJSONArray("chips")
-        val sections = answer.getJSONArray("sections")
         return HomePage(
             (0 until chips.length()).map { chips.getJSONObject(it).run { Chip(getString("title"), getString("params")) } },
-            (0 until sections.length()).map {
-                val s = sections.getJSONObject(it)
-                val items = s.getJSONArray("items")
-                val songs = parse(items)
-                Section(s.getString("title"), s.getBoolean("rows"), songs.mapIndexed { i, song -> Item(song, items.getJSONObject(i).getString("kind") == "list") })
-            },
+            sections(answer.getJSONArray("sections")),
         )
+    }
+
+    fun live(query: String): Results {
+        val answer = unwrap(library(JSONObject().put("live", query).toString())).getJSONObject("ok")
+        val words = answer.getJSONArray("suggestions")
+        return Results(List(words.length()) { words.getString(it) }, parse(answer.getJSONArray("artists")), parse(answer.getJSONArray("songs")))
+    }
+
+    fun artist(id: String): Artist {
+        val request = JSONObject().put("cookie", Account.cookie() ?: "").put("artist", id)
+        val a = unwrap(library(request.toString())).getJSONObject("ok")
+        Account.keep(a.getJSONArray("cookies"))
+        return Artist(
+            a.getString("name"),
+            a.getString("listeners"),
+            a.getString("thumbnail"),
+            parse(a.getJSONArray("songs")),
+            if (a.isNull("allSongs")) null else a.getString("allSongs"),
+            sections(a.getJSONArray("sections")),
+        )
+    }
+
+    private fun sections(a: org.json.JSONArray): List<Section> = List(a.length()) { n ->
+        val s = a.getJSONObject(n)
+        val items = s.getJSONArray("items")
+        val songs = parse(items)
+        Section(s.getString("title"), s.getBoolean("rows"), songs.mapIndexed { i, song -> Item(song, items.getJSONObject(i).getString("kind") == "list") })
     }
 
     private fun parse(a: org.json.JSONArray): List<Song> {
