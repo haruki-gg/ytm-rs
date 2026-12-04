@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
@@ -104,6 +105,8 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
     val data = item.mediaMetadata
     val progress = rememberProgress(player, item.mediaId)
     var view by remember { mutableStateOf(View.Cover) }
+    val settings = Settings.of(LocalContext.current)
+    var mix by remember { mutableStateOf(settings.getBoolean(Settings.MIX, false)) }
     val lyrics = rememberLyrics(item.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), progress.duration)
 
     // A Surface takes the touches, so none reach the search screen underneath.
@@ -155,6 +158,13 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
             if (state.error != null) Text("No se pudo reproducir. Toca reproducir para reintentar.", color = MaterialTheme.colorScheme.error)
             if (state.buffering) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             SeekBar(player, progress, Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sonar durante llamadas y con otras apps", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Switch(checked = mix, onCheckedChange = {
+                    mix = it
+                    settings.edit().putBoolean(Settings.MIX, it).apply()
+                })
+            }
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 val on = MaterialTheme.colorScheme.primary
                 val off = MaterialTheme.colorScheme.onSurfaceVariant
