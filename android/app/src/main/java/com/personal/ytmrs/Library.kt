@@ -30,7 +30,6 @@ class LibraryState {
     var songs by mutableStateOf<List<Song>?>(null)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
-    var offline by mutableStateOf(false)
 
     fun reset() {
         playlists = null
@@ -47,21 +46,6 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         state.reset()
         state.signedIn = Account.signedIn()
-    }
-
-    if (state.offline) {
-        BackHandler { state.offline = false }
-        Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { state.offline = false }) { Text("‹ Volver") }
-                Text("Descargas", style = MaterialTheme.typography.titleMedium)
-            }
-            if (Store.downloads.isEmpty()) Text("Aún no hay descargas", Modifier.padding(16.dp))
-            LazyColumn(Modifier.weight(1f)) {
-                itemsIndexed(Store.downloads) { i, song -> SongRow(song, enabled = canPlay) { onPlay(Store.downloads, i) } }
-            }
-        }
-        return
     }
 
     if (!state.signedIn) {
@@ -157,7 +141,6 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
 @Composable
 private fun Extras(state: LibraryState) {
     Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { state.offline = true }) { Text("Descargas (${Store.downloads.size})") }
         if (Store.hiddenSongs.isNotEmpty() || Store.hiddenArtists.isNotEmpty()) {
             TextButton(onClick = { Store.showAll() }) { Text("Mostrar ocultos") }
         }

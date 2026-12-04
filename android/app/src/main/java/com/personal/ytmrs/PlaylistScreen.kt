@@ -79,6 +79,8 @@ fun PlaylistPage(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onRemoved: (Song) -> Unit,
+    /** Opened from the downloads: nothing to refresh, and no playlist to edit. */
+    offline: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,9 +97,17 @@ fun PlaylistPage(
     } else {
         ordered
     }
-    val ref = remember(list.id, onRemoved) { PlaylistRef(list.id, onRemoved) }
+    val ref = remember(list.id, onRemoved, offline) { if (offline) null else PlaylistRef(list.id, onRemoved) }
     val liked = list.id == "LM"
-    val count = songs?.let { if (it.size == 1) "1 canción" else "${it.size} canciones" }.orEmpty()
+    val saved = Store.savedLists.firstOrNull { it.list.id == list.id }
+    val job = Downloads.lists[list.id]
+    val status = when {
+        job != null -> " • Descargando ${job.done}/${job.total}"
+        saved != null && !offline -> " • Descargada"
+        else -> ""
+    }
+    val base = songs?.let { if (it.size == 1) "1 canción" else "${it.size} canciones" }.orEmpty()
+    val count = if (base.isEmpty()) base else base + status
     val tint = rememberTint(list.thumbnail, if (liked) LIKED_TINT else MaterialTheme.colorScheme.surfaceVariant)
     val background = MaterialTheme.colorScheme.background
     val ready = canPlay && shown.isNotEmpty()
@@ -132,9 +142,12 @@ fun PlaylistPage(
                     if (list.thumbnail.isEmpty()) {
                         Box(
                             Modifier.size(96.dp).clip(RoundedCornerShape(16.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))),
+                                .background(
+                                    if (liked) Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))
+                                    else Brush.linearGradient(listOf(Color(0xFF3A4A52), Color(0xFF1E282D))),
+                                ),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Filled.ThumbUp, null, Modifier.size(52.dp), tint = Color.White) }
+                        ) { Icon(if (liked) Icons.Filled.ThumbUp else Icons.Filled.MusicNote, null, Modifier.size(52.dp), tint = Color.White) }
                     } else {
                         AsyncImage(list.thumbnail, null, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
                     }
@@ -158,7 +171,7 @@ fun PlaylistPage(
                     )
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RoundButton(56.dp, Color.White.copy(alpha = 0.14f), onClick = onRefresh) { Icon(Icons.Filled.Sync, "Actualizar") }
+                    if (!offline) RoundButton(56.dp, Color.White.copy(alpha = 0.14f), onClick = onRefresh) { Icon(Icons.Filled.Sync, "Actualizar") }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { onPlay(shown.shuffled(), 0) }, enabled = ready, modifier = Modifier.size(56.dp)) {
                         Icon(Icons.Filled.Shuffle, "Aleatorio", Modifier.size(28.dp))
@@ -225,9 +238,34 @@ fun PlaylistPage(
                     onEnqueue(shown, false)
                     menu = false
                 }
-                Option(Icons.Filled.PushPin, if (Store.pinned(list.id)) "Quitar de Accesos directos" else "Fijar en Accesos directos") {
-                    Store.togglePin(list)
-                    menu = false
+                if (list.id != SINGLES) {
+                    when {
+                        job != null -> Option(Icons.Filled.Close, "Cancelar descarga (${job.done}/${job.total})") {
+                            Downloads.cancelList(list.id)
+                            menu = false
+                        }
+                        saved != null -> {
+                            if (!offline) {
+                                Option(Icons.Filled.Download, "Actualizar descarga", any) {
+                                    Downloads.startList(context, list, all)
+                                    menu = false
+                                }
+                            }
+                            Option(Icons.Filled.Delete, "Eliminar descarga") {
+                                Downloads.removeList(list.id)
+                                menu = false
+                                if (offline) onBack()
+                            }
+                        }
+                        else -> Option(Icons.Filled.Download, "Descargar", any && !offline) {
+                            Downloads.startList(context, list, all)
+                            menu = false
+                        }
+                    }
+                    Option(Icons.Filled.PushPin, if (Store.pinned(list.id)) "Quitar de Accesos directos" else "Fijar en Accesos directos") {
+                        Store.togglePin(list)
+                        menu = false
+                    }
                 }
             }
         }

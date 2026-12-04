@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
@@ -100,6 +101,7 @@ private fun App(player: MediaController?) {
     val library = remember { LibraryState() }
     val home = remember { HomeState() }
     val search = remember { SearchState() }
+    val downloads = remember { DownloadsState() }
 
     fun playList(list: List<Song>, index: Int) {
         player?.run {
@@ -142,13 +144,14 @@ private fun App(player: MediaController?) {
             when (tab) {
                 0 -> Home(home, player != null, ::playList, ::enqueueAll)
                 1 -> SearchScreen(search, player != null, ::playList)
-                else -> Library(library, player != null, ::playList, ::enqueueAll)
+                2 -> Library(library, player != null, ::playList, ::enqueueAll)
+                else -> DownloadsScreen(downloads, player != null, ::playList, ::enqueueAll)
             }
         }
         if (player != null && now.item != null) MiniPlayer(player, now) { expanded = true }
         // The column already keeps clear of the system's bars.
         NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
-            listOf("Inicio" to Icons.Filled.Home, "Buscar" to Icons.Filled.Search, "Biblioteca" to Icons.Filled.LibraryMusic).forEachIndexed { i, (name, icon) ->
+            listOf("Inicio" to Icons.Filled.Home, "Buscar" to Icons.Filled.Search, "Biblioteca" to Icons.Filled.LibraryMusic, "Descargas" to Icons.Filled.Download).forEachIndexed { i, (name, icon) ->
                 NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
             }
         }
