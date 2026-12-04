@@ -67,7 +67,7 @@ fun SongSheet(
     val from = SongMenu.from
     var info by remember(song.id) { mutableStateOf<SongInfo?>(null) }
     var failed by remember(song.id) { mutableStateOf<String?>(null) }
-    var liked by remember(song.id) { mutableStateOf(from?.id == "LM") }
+    var liked by remember(song.id) { mutableStateOf(from?.id == "LM" || Store.isLiked(song.id)) }
     var playlists by remember(song.id) { mutableStateOf<List<Song>?>(null) }
     var picking by remember(song.id) { mutableStateOf(false) }
     var busy by remember(song.id) { mutableStateOf(false) }
@@ -111,7 +111,10 @@ fun SongSheet(
                 Text(song.artistName(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = {
-                change(if (liked) "Quitaste tu me gusta" else "Te gusta esta canción", if (liked) "unlike" else "like") { liked = !liked }
+                change(if (liked) "Quitada de Música que te gustó" else "Agregada a Música que te gustó", if (liked) "unlike" else "like") {
+                    Store.setLiked(song, !liked)
+                    liked = !liked
+                }
             }) { Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, "Me gusta") }
             IconButton(onClick = { close() }) { Icon(Icons.Filled.Close, "Cerrar") }
         }
@@ -183,7 +186,7 @@ fun SongSheet(
             if (from != null && (from.id == "LM" || song.setId != null)) {
                 Option(Icons.Filled.Delete, "Quitar de la playlist") {
                     if (from.id == "LM") {
-                        change("Quitaste tu me gusta", "unlike") { from.onRemoved(song); close() }
+                        change("Quitada de Música que te gustó", "unlike") { Store.setLiked(song, false); from.onRemoved(song); close() }
                     } else {
                         change("Quitada de la playlist", "remove", from.id, song.setId.orEmpty()) { from.onRemoved(song); close() }
                     }

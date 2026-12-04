@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
@@ -102,6 +104,18 @@ private fun App(player: MediaController?) {
     val home = remember { HomeState() }
     val search = remember { SearchState() }
     val downloads = remember { DownloadsState() }
+
+    // Which songs are liked, so the thumb shows right in every menu.
+    LaunchedEffect(Unit) {
+        if (!Account.signedIn()) return@LaunchedEffect
+        try {
+            Store.syncLikes(withContext(Dispatchers.IO) { Core.account("LM") })
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The menus just start without the thumb marked.
+        }
+    }
 
     fun playList(list: List<Song>, index: Int) {
         player?.run {

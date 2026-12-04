@@ -26,6 +26,15 @@ object Store {
         private set
     var savedLists by mutableStateOf(emptyList<SavedList>())
         private set
+    /** Songs liked from this app, newest first, until YouTube's own list shows them. */
+    var likedLocal by mutableStateOf(emptyList<Song>())
+        private set
+    /** Songs whose like was removed here, hidden until YouTube's list stops showing them. */
+    var unlikedLocal by mutableStateOf(emptySet<String>())
+        private set
+    /** The songs YouTube says are liked, as of the last time its list was read. */
+    var likedIds by mutableStateOf(emptySet<String>())
+        private set
     var hiddenSongs by mutableStateOf(emptySet<String>())
         private set
     var hiddenArtists by mutableStateOf(emptySet<String>())
@@ -47,6 +56,8 @@ object Store {
                 )
             }
         }.getOrDefault(emptyList())
+        likedLocal = songs(p.getString("likes", null))
+        unlikedLocal = p.getStringSet("unliked", emptySet()).orEmpty().toSet()
         hiddenSongs = p.getStringSet("hiddenSongs", emptySet()).orEmpty().toSet()
         hiddenArtists = p.getStringSet("hiddenArtists", emptySet()).orEmpty().toSet()
     }
@@ -97,6 +108,41 @@ object Store {
 
     /** Whether a downloaded song is still wanted: downloaded on its own, or in a downloaded playlist. */
     fun keeps(id: String) = downloads.any { it.id == id } || savedLists.any { l -> l.songs.any { it.id == id } }
+
+    private fun writeLikes() {
+        prefs?.edit()?.putString("likes", json(likedLocal))?.putStringSet("unliked", unlikedLocal)?.apply()
+    }
+
+    /** A like given or taken back here: "Música que te gustó" shows it at once. */
+    fun setLiked(song: Song, liked: Boolean) {
+        if (liked) {
+            likedLocal = listOf(song.copy(setId = null)) + likedLocal.filter { it.id != song.id }
+            unlikedLocal = unlikedLocal - song.id
+            likedIds = likedIds + song.id
+        } else {
+            likedLocal = likedLocal.filter { it.id != song.id }
+            unlikedLocal = unlikedLocal + song.id
+            likedIds = likedIds - song.id
+        }
+        writeLikes()
+    }
+
+    fun isLiked(id: String) = id !in unlikedLocal && (id in likedIds || likedLocal.any { it.id == id })
+
+    /** YouTube's list of liked songs was read: what it already shows no longer needs keeping here. */
+    fun syncLikes(server: List<Song>) {
+        val ids = server.map { it.id }.toSet()
+        likedIds = ids
+        likedLocal = likedLocal.filter { it.id !in ids }
+        unlikedLocal = unlikedLocal.filter { it in ids }.toSet()
+        writeLikes()
+    }
+
+    /** YouTube's liked songs, with the likes given here that it does not list yet. */
+    fun likedView(server: List<Song>): List<Song> {
+        val ids = server.map { it.id }.toSet()
+        return likedLocal.filter { it.id !in ids && it.id !in unlikedLocal } + server.filter { it.id !in unlikedLocal }
+    }
 
     fun hideSong(id: String) {
         hiddenSongs = hiddenSongs + id

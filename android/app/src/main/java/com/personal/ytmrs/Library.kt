@@ -65,7 +65,12 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         state.error = null
         try {
             val found = withContext(Dispatchers.IO) { Core.account(open?.id) }
-            if (open == null) state.playlists = listOf(LIKED) + found.filter { it.id != LIKED.id } else state.songs = found
+            if (open == null) {
+                state.playlists = listOf(LIKED) + found.filter { it.id != LIKED.id }
+            } else {
+                if (open.id == LIKED.id) Store.syncLikes(found)
+                state.songs = found
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -82,7 +87,7 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
         BackHandler { close() }
         PlaylistPage(
             list = open,
-            songs = state.songs,
+            songs = if (open.id == LIKED.id) state.songs?.let { Store.likedView(it) } else state.songs,
             error = state.error,
             canPlay = canPlay,
             onPlay = onPlay,
