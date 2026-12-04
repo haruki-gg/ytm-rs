@@ -233,7 +233,13 @@ private fun App(player: MediaController?) {
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = extend()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.let {
+                    val data = it.mediaMetadata
+                    Store.played(Song(it.mediaId, data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), data.artworkUri?.toString().orEmpty()))
+                }
+                extend()
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) extend()
             }

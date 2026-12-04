@@ -26,6 +26,9 @@ object Store {
         private set
     var savedLists by mutableStateOf(emptyList<SavedList>())
         private set
+    /** The songs played lately, newest first: the seeds for "Porque escuchaste…". */
+    var recent by mutableStateOf(emptyList<Song>())
+        private set
     /** Songs liked from this app, newest first, until YouTube's own list shows them. */
     var likedLocal by mutableStateOf(emptyList<Song>())
         private set
@@ -56,6 +59,7 @@ object Store {
                 )
             }
         }.getOrDefault(emptyList())
+        recent = songs(p.getString("recent", null))
         likedLocal = songs(p.getString("likes", null))
         unlikedLocal = p.getStringSet("unliked", emptySet()).orEmpty().toSet()
         hiddenSongs = p.getStringSet("hiddenSongs", emptySet()).orEmpty().toSet()
@@ -108,6 +112,12 @@ object Store {
 
     /** Whether a downloaded song is still wanted: downloaded on its own, or in a downloaded playlist. */
     fun keeps(id: String) = downloads.any { it.id == id } || savedLists.any { l -> l.songs.any { it.id == id } }
+
+    fun played(song: Song) {
+        if (song.id.isEmpty() || recent.firstOrNull()?.id == song.id) return
+        recent = (listOf(song.copy(setId = null)) + recent.filter { it.id != song.id }).take(40)
+        prefs?.edit()?.putString("recent", json(recent))?.apply()
+    }
 
     private fun writeLikes() {
         prefs?.edit()?.putString("likes", json(likedLocal))?.putStringSet("unliked", unlikedLocal)?.apply()

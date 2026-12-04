@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 private const val PINS = "Accesos directos"
@@ -74,9 +76,19 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
         try {
             val chip = state.chip
             val found = withContext(Dispatchers.IO) {
-                val page = Core.home(chip)
-                val own = if (chip == null) mine() else null
-                if (own == null) page else page.copy(sections = listOf(own) + page.sections)
+                coroutineScope {
+                    // Without a mood chosen, YouTube's picks get company from other genres and
+                    // moods, and everything is shuffled: each load looks different.
+                    val extra = if (chip == null) async { Discover.sections() } else null
+                    val page = Core.home(chip)
+                    val own = if (chip == null) mine() else null
+                    val sections = if (chip == null) {
+                        (page.sections.map { it.copy(items = it.items.shuffled()) } + extra?.await().orEmpty()).shuffled()
+                    } else {
+                        page.sections
+                    }
+                    page.copy(sections = listOfNotNull(own) + sections)
+                }
             }
             if (found.chips.isNotEmpty()) state.chips = found.chips
             state.page = found
@@ -142,7 +154,7 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
             val rowsOfSongs = section.title != PINS && songs.isNotEmpty()
             val covers = if (rowsOfSongs) section.items.filter { it.isList } else section.items
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(section.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 if (rowsOfSongs) {
                     OutlinedButton(onClick = { onPlay(songs, 0); Autoplay.on = true }, enabled = canPlay) { Text("Reproducir todo") }
                 }
