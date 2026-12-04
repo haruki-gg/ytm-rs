@@ -1,7 +1,6 @@
 package com.personal.ytmrs
 
 import android.content.Intent
-import android.content.SharedPreferences
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -19,7 +18,6 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
-    private var settingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -29,14 +27,11 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-        // Mixing: no audio focus is asked for, so calls and other apps neither stop nor block the music.
-        fun applyFocus() = player.setAudioAttributes(attributes, !Settings.of(this).getBoolean(Settings.MIX, false))
-        applyFocus()
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == Settings.MIX) applyFocus() }
-        // Kept in a field: the preferences hold their listeners only weakly.
-        settingsListener = listener
-        Settings.of(this).registerOnSharedPreferenceChangeListener(listener)
+        // No audio focus is asked for: calls and other apps neither stop nor block the music.
+        player.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+            false,
+        )
         session = MediaSession.Builder(this, player).setCallback(object : MediaSession.Callback {
             // A controller's items arrive without their URI: put it back.
             override fun onAddMediaItems(
@@ -57,7 +52,6 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        settingsListener?.let { Settings.of(this).unregisterOnSharedPreferenceChangeListener(it) }
         session?.run {
             player.release()
             release()
