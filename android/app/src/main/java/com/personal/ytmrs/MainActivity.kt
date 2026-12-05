@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Store.init(this)
         Downloads.init(this)
+        Downloads.resumePending()
         SpotifyAuth.init(this)
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) link = intent.getStringExtra(LINK)
         // Only a fresh start: a screen turned sideways keeps the intent that opened it.
@@ -148,7 +149,9 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
     LaunchedEffect(Unit) {
         if (!Account.signedIn()) return@LaunchedEffect
         try {
-            Store.syncLikes(withContext(Dispatchers.IO) { Core.account("LM") })
+            val likes = withContext(Dispatchers.IO) { Core.account("LM") }
+            Store.syncLikes(likes)
+            Downloads.syncLiked(likes)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -262,7 +265,11 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
 
     if (expanded && player != null && now.item != null) {
         BackHandler { expanded = false }
-        PlayerScreen(player, now) { expanded = false }
+        PlayerScreen(player, now, ::playRadio, onOpenList = {
+            home.list.open(it)
+            tab = 0
+            expanded = false
+        }) { expanded = false }
     }
 
     SongMenu.song?.let { song ->

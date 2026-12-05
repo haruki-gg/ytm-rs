@@ -50,7 +50,7 @@ async fn stream(request: &str) -> anyhow::Result<Value> {
     if low {
         // Without a low quality stream, the usual one plays.
         match innertube::low_audio_stream(http(), video_id, &web.visitor_data).await {
-            Ok(s) => return Ok(json!({ "url": s.url, "size": s.size, "userAgent": innertube::UA })),
+            Ok(s) => return Ok(json!({ "url": s.url, "size": s.size, "userAgent": innertube::UA, "loudness": s.loudness_db })),
             Err(e) => log::warn!("low quality: {e:#}"),
         }
     }
@@ -67,7 +67,7 @@ async fn stream(request: &str) -> anyhow::Result<Value> {
         }
     };
     let (s, ua) = found?;
-    Ok(json!({ "url": s.url, "size": s.size, "userAgent": ua }))
+    Ok(json!({ "url": s.url, "size": s.size, "userAgent": ua, "loudness": s.loudness_db }))
 }
 
 fn reply<'l>(env: &mut JNIEnv<'l>, input: JString<'l>, run: impl FnOnce(String) -> anyhow::Result<Value>) -> jstring {
@@ -116,6 +116,12 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         }
         if let Some(id) = request["report"].as_str() {
             return runtime().block_on(account::report_play(http(), cookie, id));
+        }
+        if let Some(id) = request["related"].as_str() {
+            return runtime().block_on(account::related(http(), cookie, id));
+        }
+        if request["explore"].as_bool() == Some(true) {
+            return runtime().block_on(account::explore(http(), cookie));
         }
         if request["history"].as_bool() == Some(true) {
             return runtime().block_on(account::history(http(), cookie));

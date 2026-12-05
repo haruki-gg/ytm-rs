@@ -24,7 +24,10 @@ fun lowQuality(id: String): Boolean = quality.getOrPut(id) { Settings.dataSaver 
 private fun resolve(id: String): StreamInfo {
     val now = System.currentTimeMillis()
     cache[id]?.let { (info, at) -> if (now - at < LIFETIME_MS) return info }
-    return Core.resolve(id, lowQuality(id)).also { cache[id] = it to now }
+    return Core.resolve(id, lowQuality(id)).also {
+        cache[id] = it to now
+        Loudness.remember(id, it.loudness)
+    }
 }
 
 private val warming = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()

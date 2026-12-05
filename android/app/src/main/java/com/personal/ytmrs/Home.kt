@@ -1,5 +1,6 @@
 package com.personal.ytmrs
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ class HomeState {
     var page by mutableStateOf<HomePage?>(null)
     var error by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
+    var exploring by mutableStateOf(false)
     val list = OpenList()
     val scroll = LazyListState()
 
@@ -101,12 +103,18 @@ fun Home(state: HomeState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, 
         ListScreen(state.list, canPlay, onPlay, onEnqueue)
         return
     }
+    if (state.exploring) {
+        BackHandler { state.exploring = false }
+        ExploreScreen(canPlay, onRadio, onOpen = { state.list.open(it) }, onBack = { state.exploring = false })
+        return
+    }
 
     val glow = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), Color.Transparent), endY = 700f)
     LazyColumn(Modifier.fillMaxSize().background(glow), state = state.scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Para ti", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { state.exploring = true }) { Text("Explorar") }
                 TextButton(onClick = { state.reload() }) { Text("Actualizar") }
             }
         }

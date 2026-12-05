@@ -73,6 +73,7 @@ fun SongSheet(
     var naming by remember(song.id) { mutableStateOf(false) }
     var busy by remember(song.id) { mutableStateOf(false) }
     var timing by remember(song.id) { mutableStateOf(false) }
+    var speeding by remember(song.id) { mutableStateOf(false) }
 
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
     fun close() {
@@ -124,6 +125,16 @@ fun SongSheet(
         if (busy || (info == null && failed == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
         failed?.let { Text("Algunas opciones no están disponibles: $it", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), maxLines = 3) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            if (speeding) {
+                Option(Icons.Filled.ArrowBack, "Volver") { speeding = false }
+                listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                    Option(if (Settings.speed == value) Icons.Filled.Check else Icons.Filled.Speed, "${value}x") {
+                        Settings.chooseSpeed(value)
+                        close()
+                    }
+                }
+                return@Column
+            }
             if (timing) {
                 Option(Icons.Filled.ArrowBack, "Volver") { timing = false }
                 listOf(5, 15, 30, 45, 60).forEach { minutes ->
@@ -260,6 +271,7 @@ fun SongSheet(
                 close()
             }
             Option(Icons.Filled.Bedtime, SleepTimer.label()) { timing = true }
+            Option(Icons.Filled.Speed, "Velocidad: ${Settings.speed}x") { speeding = true }
             Option(Icons.Filled.Block, "No me interesa") {
                 Store.hideSong(song.id)
                 say("No volverá a salir en Inicio ni en los mix")

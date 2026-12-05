@@ -3,6 +3,7 @@ package com.personal.ytmrs
 import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,11 +48,10 @@ object QueueMemory {
             .apply()
     }
 
-    /** Puts the saved queue in [player], ready but not playing. Does nothing when it already has songs. */
-    fun restore(context: Context, player: Player) {
-        if (player.mediaItemCount > 0) return
+    /** The saved queue and the place in it; null when there is none. */
+    fun load(context: Context): MediaSession.MediaItemsWithStartPosition? {
         val p = prefs(context)
-        val json = p.getString("items", null) ?: return
+        val json = p.getString("items", null) ?: return null
         val songs = runCatching {
             val a = JSONArray(json)
             List(a.length()) {
@@ -59,12 +59,20 @@ object QueueMemory {
                 Song(o.getString("id"), o.getString("title"), o.getString("subtitle"), o.getString("thumbnail"))
             }
         }.getOrNull()
-        if (songs.isNullOrEmpty()) return
+        if (songs.isNullOrEmpty()) return null
         // The same address the service gives the songs a controller adds.
         val items = songs.map { it.toMediaItem().buildUpon().setUri("ytm://track/${it.id}").build() }
+        return MediaSession.MediaItemsWithStartPosition(items, p.getInt("index", 0).coerceIn(0, items.lastIndex), p.getLong("position", 0L).coerceAtLeast(0L))
+    }
+
+    /** Puts the saved queue in [player], ready but not playing. Does nothing when it already has songs. */
+    fun restore(context: Context, player: Player) {
+        if (player.mediaItemCount > 0) return
+        val saved = load(context) ?: return
+        val p = prefs(context)
         player.repeatMode = p.getInt("repeat", Player.REPEAT_MODE_OFF)
         player.shuffleModeEnabled = p.getBoolean("shuffle", false)
-        player.setMediaItems(items, p.getInt("index", 0).coerceIn(0, items.lastIndex), p.getLong("position", 0L).coerceAtLeast(0L))
+        player.setMediaItems(saved.mediaItems, saved.startIndex, saved.startPositionMs)
         player.prepare()
         // Set after the queue, whose loading must not start looking for songs by itself.
         Autoplay.on = p.getBoolean("radio", false)

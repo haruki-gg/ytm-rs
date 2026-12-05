@@ -1,4 +1,4 @@
-# ytm-rs para Android (versión 2.8)
+# ytm-rs para Android (versión 3.2)
 
 Buscar, reproducir (también en segundo plano), biblioteca con me gusta y playlists, descargas,
 radio, letras e importación desde Spotify.
@@ -16,6 +16,17 @@ radio, letras e importación desde Spotify.
 Si falla, abre el paso en rojo y copia el error.
 
 La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
+
+## Novedades de la 3.2 (reúne de la 2.9 a la 3.2)
+**Para subirla hacen falta las carpetas `android` y `src`.**
+
+- Play en audífonos o coche retoma la fila aunque la app esté cerrada.
+- Descargas con reintentos y porcentaje; lo pendiente se retoma al abrir la app.
+- El reproductor toma el color de la carátula y tiene **Relacionados**.
+- En tus playlists: agregar canciones con sugerencias. En cualquier lista: seleccionar varias.
+- Buscar en la Biblioteca y en las playlists descargadas.
+- Igualar el volumen, fundido entre canciones, velocidad y ecualizador del teléfono (Ajustes).
+- **Explorar** (en Inicio), **Resumen** (en Biblioteca), widget y descarga automática de "Me gusta".
 
 ## Novedades de la 2.8 (reúne de la 2.5 a la 2.8)
 **Para subirla hacen falta las carpetas `android` y `src`** (cambia `src/innertube.rs`).

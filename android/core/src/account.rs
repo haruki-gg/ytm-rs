@@ -380,6 +380,47 @@ pub async fn home(http: &reqwest::Client, cookie: &str, params: Option<&str>) ->
     Ok(json!({"chips": chips, "sections": sections, "cookies": session.replaced}))
 }
 
+/// What a song's "Related" tab shows: similar songs, playlists and more.
+pub async fn related(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let body = json!({"videoId": id, "playlistId": format!("RDAMVM{id}"), "enablePersistentPlaylistPanel": true, "isAudioOnly": true});
+    let v = session.call(http, "next", body).await?;
+    let tabs = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"];
+    // The tab's page is named "MPTR…".
+    let page = list(tabs).iter().filter_map(|t| t["tabRenderer"]["endpoint"]["browseEndpoint"]["browseId"].as_str()).find(|b| b.starts_with("MPTR"));
+    let sections: Vec<Value> = match page {
+        Some(page) => {
+            let v = session.browse(http, json!({"browseId": page})).await?;
+            list(&v["contents"]["sectionListRenderer"]["contents"]).iter().filter_map(shelf).collect()
+        }
+        None => Vec::new(),
+    };
+    Ok(json!({"sections": sections, "cookies": session.replaced}))
+}
+
+/// New releases (the Explore page) and the charts.
+pub async fn explore(http: &reqwest::Client, cookie: &str) -> anyhow::Result<Value> {
+    let mut session = Session::open(http, cookie).await?;
+    let mut sections: Vec<Value> = Vec::new();
+    let mut failed = None;
+    for page in ["FEmusic_explore", "FEmusic_charts"] {
+        // One page failing keeps the other.
+        match session.browse(http, json!({"browseId": page})).await {
+            Ok(v) => {
+                let contents = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+                sections.extend(list(contents).iter().filter_map(shelf));
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    if sections.is_empty()
+        && let Some(e) = failed
+    {
+        return Err(e);
+    }
+    Ok(json!({"sections": sections, "cookies": session.replaced}))
+}
+
 /// An artist's page: who they are, their top songs and their shelves of releases.
 pub async fn artist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
     let mut session = Session::open(http, cookie).await?;

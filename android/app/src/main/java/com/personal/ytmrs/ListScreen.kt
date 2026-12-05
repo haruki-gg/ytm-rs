@@ -79,6 +79,7 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
     var privacy by remember(list.id) { mutableStateOf(false) }
     var deleting by remember(list.id) { mutableStateOf(false) }
     var busy by remember(list.id) { mutableStateOf(false) }
+    var adding by remember(list.id) { mutableStateOf(false) }
 
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
 
@@ -123,6 +124,33 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
                 state.reload()
             }
             busy = false
+        }
+    }
+
+    /** Takes several songs out of an own playlist, then reads it again. */
+    fun removeMany(songs: List<Song>) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            var done = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    songs.forEach { song ->
+                        val setId = song.setId
+                        if (setId != null) {
+                            Core.change("remove", song.id, list.id, setId)
+                            done++
+                        }
+                    }
+                }
+                say("Quitadas: $done")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Se quitaron $done de ${songs.size}: ${e.message}")
+            }
+            busy = false
+            state.reload()
         }
     }
 
@@ -181,7 +209,16 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
             onPrivacy = { privacy = true },
             onDelete = { deleting = true },
             onMove = { from, to -> move(from, to) },
+            onAdd = { adding = true },
+            onRemoveMany = { removeMany(it) },
         )
+    }
+
+    if (adding) {
+        AddSongsSheet(list.id, page?.songs.orEmpty()) { changed ->
+            adding = false
+            if (changed) state.reload()
+        }
     }
 
     PlaylistPage(

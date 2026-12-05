@@ -12,6 +12,7 @@ class YtmApp : Application(), ImageLoaderFactory {
         Settings.init(this)
         Net.init(this)
         Store.init(this)
+        Loudness.init(this)
         Downloads.init(this)
     }
 

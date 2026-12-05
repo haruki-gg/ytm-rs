@@ -1,6 +1,7 @@
 package com.personal.ytmrs
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -34,7 +36,7 @@ import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import kotlin.math.abs
 
-private enum class View { Cover, Lyrics, Queue }
+private enum class View { Cover, Lyrics, Queue, Related }
 
 /** What the screens show of the player, read again after each of its events. */
 data class PlayerState(
@@ -143,7 +145,13 @@ fun MiniPlayer(player: Player, state: PlayerState, onOpen: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
+fun PlayerScreen(
+    player: Player,
+    state: PlayerState,
+    onRadio: (List<Song>, Int) -> Unit,
+    onOpenList: (Song) -> Unit,
+    onClose: () -> Unit,
+) {
     val item = state.item ?: return
     val data = item.mediaMetadata
     val progress = rememberProgress(player, item.mediaId)
@@ -200,10 +208,14 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
     // Back leaves the queue or the lyrics before it leaves the player.
     BackHandler(enabled = view != View.Cover) { view = View.Cover }
 
+    // The cover's colour fades down the screen.
+    val tint = rememberTint(data.artworkUri?.toString().orEmpty(), MaterialTheme.colorScheme.surface)
+    val glow = Brush.verticalGradient(listOf(tint, MaterialTheme.colorScheme.surface))
+
     // A Surface takes the touches, so none reach the search screen underneath.
     Surface(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)
+            Modifier.fillMaxSize().background(glow).safeDrawingPadding().padding(horizontal = 24.dp)
                 // Swipes: up opens the queue, down goes back (the cover first, then out of the
                 // player), left skips to the next song and right returns to the previous one.
                 .pointerInput(view) {
@@ -239,14 +251,15 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { view = if (view == View.Lyrics) View.Cover else View.Lyrics }) {
-                        Text(if (view == View.Lyrics) "Carátula" else "Letra")
-                    }
-                    TextButton(onClick = { view = if (view == View.Queue) View.Cover else View.Queue }) {
-                        Text(if (view == View.Queue) "Carátula" else "Cola")
-                    }
                     LikeButton(item.toSong())
                     MoreButton(item.toSong())
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf(View.Queue to "Cola", View.Lyrics to "Letra", View.Related to "Relacionados").forEach { (target, name) ->
+                    TextButton(onClick = { view = if (view == target) View.Cover else target }) {
+                        Text(if (view == target) "Carátula" else name)
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -255,6 +268,9 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                         progress.position = it
                         player.seekTo(it)
                     }
+                } else if (view == View.Related) {
+                    val id = item.mediaId
+                    LoadedShelves(id, { Core.related(id) }, true, onRadio, onOpenList)
                 } else if (view == View.Queue) {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, state.index - 1))
                     val upcoming = state.queue.size - state.index - 1

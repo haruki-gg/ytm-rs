@@ -37,7 +37,7 @@ data class Link(val id: String, val name: String)
 
 data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?, val unsaveToken: String?, val own: Song? = null)
 
-data class StreamInfo(val url: String, val size: Long, val userAgent: String)
+data class StreamInfo(val url: String, val size: Long, val userAgent: String, val loudness: Float? = null)
 
 /** One of the person's Spotify lists: Liked Songs when [liked], else a playlist. [count] is -1 when unknown. */
 data class SpotifyEntry(val id: String, val name: String, val owner: String, val count: Int, val liked: Boolean)
@@ -136,6 +136,12 @@ object Core {
         signed(JSONObject().put("report", id))
     }
 
+    /** What a song's "Related" tab shows. */
+    fun related(id: String): List<Section> = sections(signed(JSONObject().put("related", id)).getJSONArray("sections"))
+
+    /** New releases and charts. */
+    fun explore(): List<Section> = sections(signed(JSONObject().put("explore", true)).getJSONArray("sections"))
+
     /** What the account played lately on YouTube Music. */
     fun accountHistory(): List<Song> = parse(signed(JSONObject().put("history", true)).getJSONArray("items"))
 
@@ -217,6 +223,6 @@ object Core {
     /** [low] asks for the data saver's smaller stream. */
     fun resolve(videoId: String, low: Boolean = false): StreamInfo {
         val s = unwrap(stream(if (low) "low:$videoId" else videoId)).getJSONObject("ok")
-        return StreamInfo(s.getString("url"), s.getLong("size"), s.getString("userAgent"))
+        return StreamInfo(s.getString("url"), s.getLong("size"), s.getString("userAgent"), if (s.isNull("loudness")) null else s.getDouble("loudness").toFloat())
     }
 }

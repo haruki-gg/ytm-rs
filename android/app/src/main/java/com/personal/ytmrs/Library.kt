@@ -41,6 +41,9 @@ class LibraryState {
     var importing by mutableStateOf(false)
     var history by mutableStateOf(false)
     var settings by mutableStateOf(false)
+    var summary by mutableStateOf(false)
+    /** What is typed to find something in the library. */
+    var query by mutableStateOf("")
     val list = OpenList()
     val artist = ArtistState()
     var knownVersion = 0
@@ -67,6 +70,11 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
     if (state.importing) {
         BackHandler { state.importing = false }
         SpotifyScreen(onBack = { state.importing = false })
+        return
+    }
+    if (state.summary) {
+        BackHandler { state.summary = false }
+        StatsScreen(canPlay, onPlay, onBack = { state.summary = false })
         return
     }
     if (state.settings) {
@@ -149,13 +157,25 @@ fun Library(state: LibraryState, canPlay: Boolean, onPlay: (List<Song>, Int) -> 
             }
             FilterChip(selected = state.byName, onClick = { state.byName = !state.byName }, label = { Text("A–Z") })
         }
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = { state.query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true,
+            placeholder = { Text("Buscar en tu biblioteca") },
+            trailingIcon = if (state.query.isEmpty()) null else ({ TextButton(onClick = { state.query = "" }) { Text("✕") } }),
+        )
         val found = state.rows[tab]
         // Liked songs stay first however the rest is ordered.
-        val rows = found?.let { all -> if (state.byName) all.sortedWith(compareBy<Song> { it.id != LIKED.id }.thenBy { it.title.lowercase() }) else all }
+        val sorted = found?.let { all -> if (state.byName) all.sortedWith(compareBy<Song> { it.id != LIKED.id }.thenBy { it.title.lowercase() }) else all }
+        val needle = state.query.trim()
+        val rows = sorted?.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) || it.subtitle.contains(needle, ignoreCase = true) }
         val error = state.error
         if (error != null) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         if (rows == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (rows?.isEmpty() == true) {
+        if (rows?.isEmpty() == true && needle.isNotEmpty()) {
+            Text("Sin resultados", Modifier.padding(16.dp))
+        } else if (rows?.isEmpty() == true) {
             Text(if (tab == ALBUMS) "Aún no has guardado álbumes" else "Aún no sigues artistas", Modifier.padding(16.dp))
         }
         LazyColumn(Modifier.weight(1f)) {
@@ -193,6 +213,7 @@ private fun Extras(state: LibraryState) {
     }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { state.history = true }) { Text("Historial") }
+        TextButton(onClick = { state.summary = true }) { Text("Resumen") }
         TextButton(onClick = { state.settings = true }) { Text("Ajustes") }
         if (state.signedIn) TextButton(onClick = { naming = true }) { Text("Nueva playlist") }
         TextButton(onClick = { state.importing = true }) { Text("Importar de Spotify") }

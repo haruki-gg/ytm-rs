@@ -27,6 +27,8 @@ import kotlinx.coroutines.withContext
 /** Kept while another tab is shown. */
 class DownloadsState {
     var open by mutableStateOf<Song?>(null)
+    var query by mutableStateOf("")
+    var byName by mutableStateOf(false)
 }
 
 private val SINGLES_LIST = Song(SINGLES, "Canciones descargadas", "", "")
@@ -45,6 +47,7 @@ private fun Art(url: String) {
 private fun count(n: Int) = if (n == 1) "1 canción" else "$n canciones"
 
 /** What is on the phone: downloaded playlists, and songs downloaded on their own. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(state: DownloadsState, canPlay: Boolean, onPlay: (List<Song>, Int) -> Unit, onEnqueue: (List<Song>, Boolean) -> Unit) {
     val open = state.open
@@ -82,14 +85,41 @@ fun DownloadsScreen(state: DownloadsState, canPlay: Boolean, onPlay: (List<Song>
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
         )
-        if (working.isEmpty() && Store.downloads.isEmpty() && Store.savedLists.isEmpty()) {
+        if (working.isEmpty() && Downloads.queued.isEmpty() && Store.downloads.isEmpty() && Store.savedLists.isEmpty()) {
             Text(
                 "Aún no hay descargas. Usa “Descargar” en el menú de una playlist o de una canción.",
                 Modifier.padding(16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (Store.savedLists.isNotEmpty()) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = { state.query = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text("Buscar playlists") },
+                )
+                Spacer(Modifier.width(8.dp))
+                FilterChip(selected = state.byName, onClick = { state.byName = !state.byName }, label = { Text("A–Z") })
+            }
+        }
+        val needle = if (Store.savedLists.isEmpty()) "" else state.query.trim()
+        val savedShown = Store.savedLists
+            .filter { needle.isEmpty() || it.list.title.contains(needle, ignoreCase = true) }
+            .let { all -> if (state.byName) all.sortedBy { it.list.title.lowercase() } else all }
         LazyColumn(Modifier.weight(1f)) {
+            items(Downloads.queued) { song ->
+                val running = song.id in Downloads.active
+                ListItem(
+                    headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(if (running) "Descargando ${Downloads.progress[song.id] ?: 0}%" else "En espera de conexión o Wi-Fi") },
+                    leadingContent = { Art(song.thumbnail) },
+                    trailingContent = { IconButton(onClick = { Downloads.cancelSong(song.id) }) { Icon(Icons.Filled.Close, "Cancelar descarga") } },
+                    colors = transparent,
+                )
+            }
             items(working) { job ->
                 ListItem(
                     headlineContent = { Text(job.list.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -133,7 +163,7 @@ fun DownloadsScreen(state: DownloadsState, canPlay: Boolean, onPlay: (List<Song>
                     )
                 }
             }
-            items(Store.savedLists) { saved ->
+            items(savedShown) { saved ->
                 ListItem(
                     headlineContent = { Text(saved.list.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text(count(saved.songs.size)) },

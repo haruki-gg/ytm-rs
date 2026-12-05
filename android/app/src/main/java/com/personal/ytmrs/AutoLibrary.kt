@@ -1,5 +1,6 @@
 package com.personal.ytmrs
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -32,7 +33,7 @@ private val BROWSERS = setOf(
 
 /** What Android Auto shows to pick music from, and how what is picked reaches the player. */
 @OptIn(UnstableApi::class)
-class AutoLibrary(private val ownPackage: String) : MediaLibrarySession.Callback {
+class AutoLibrary(private val context: Context) : MediaLibrarySession.Callback {
     private val worker = Executors.newSingleThreadExecutor()
     /** Songs shown to the car, and the list each was last shown in. */
     private val shown = ConcurrentHashMap<String, List<Song>>()
@@ -80,7 +81,7 @@ class AutoLibrary(private val ownPackage: String) : MediaLibrarySession.Callback
         pageSize: Int,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-        val allowed = browser.packageName == ownPackage || browser.packageName in BROWSERS
+        val allowed = browser.packageName == context.packageName || browser.packageName in BROWSERS
         return Futures.submit(
             Callable {
                 val all = if (allowed) runCatching { children(parentId) }.getOrDefault(emptyList()) else emptyList()
@@ -149,6 +150,15 @@ class AutoLibrary(private val ownPackage: String) : MediaLibrarySession.Callback
             { items -> MediaSession.MediaItemsWithStartPosition(items!!, startIndex, startPositionMs) },
             worker,
         )
+    }
+
+    /** Play pressed on headphones or a car with the app closed: the queue as it was left. */
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        val saved = QueueMemory.load(context) ?: return Futures.immediateFailedFuture(UnsupportedOperationException())
+        return Futures.immediateFuture(saved)
     }
 
     fun release() {

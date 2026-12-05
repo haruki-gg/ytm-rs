@@ -20,7 +20,7 @@ data class SavedList(val list: Song, val songs: List<Song>)
 /** A song that played, and when; [at] is 0 for those from before the history kept times. */
 data class Played(val song: Song, val at: Long)
 
-private const val HISTORY_LIMIT = 500
+private const val HISTORY_LIMIT = 2000
 /** The same song again within this is the same listen (paused and resumed). */
 private const val SAME_LISTEN_MS = 30 * 60_000L
 

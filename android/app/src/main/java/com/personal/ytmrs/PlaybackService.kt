@@ -3,6 +3,8 @@ package com.personal.ytmrs
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
+import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -32,6 +34,13 @@ private const val SAVE_EVERY_MS = 15_000L
 /** Keeps playing in the background, with the system's media notification. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
+    companion object {
+        /** The sound's session, which the phone's equalizer works on. */
+        var audioSession = 0
+            private set
+    }
+
+    private var mix: AudioMix? = null
     private var session: MediaLibrarySession? = null
     private var auto: AutoLibrary? = null
     private var focusListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -74,6 +83,9 @@ class PlaybackService : MediaLibraryService() {
 
     private val watcher = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED)) {
+                PlayerWidget.update(this@PlaybackService)
+            }
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
                 warmNext(player)
             }
@@ -132,6 +144,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         Settings.init(this)
         Store.init(this)
+        Loudness.init(this)
         Downloads.init(this)
         // Downloaded songs are read from their file; the rest go through the cache on the phone.
         val cached = CacheDataSource.Factory()
@@ -155,9 +168,28 @@ class PlaybackService : MediaLibraryService() {
         // With audio focus, calls and other apps' sound pause the music; Ajustes can turn that off.
         val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         player.setAudioAttributes(attributes, Settings.pauseForOthers)
+        val soundId = getSystemService(AudioManager::class.java).generateAudioSessionId()
+        if (soundId > 0) {
+            player.setAudioSessionId(soundId)
+            audioSession = soundId
+            announceSound(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+        }
+        player.setPlaybackSpeed(Settings.speed)
         val focus = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == Settings.FOCUS) player.setAudioAttributes(attributes, Settings.pauseForOthers)
+            if (key == Settings.SPEED) player.setPlaybackSpeed(Settings.speed)
         }
+        // The crossfade's second player: the same sound and sources, and it asks for no focus.
+        mix = AudioMix(player) {
+            ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build()
+                .also {
+                    it.setAudioAttributes(attributes, false)
+                    if (soundId > 0) it.setAudioSessionId(soundId)
+                }
+        }.also { it.start() }
         focusListener = focus
         Settings.listen(focus)
         SleepTimer.attach(player)
@@ -174,9 +206,20 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_stat_music) })
-        val library = AutoLibrary(packageName)
+        val library = AutoLibrary(applicationContext)
         auto = library
         session = MediaLibrarySession.Builder(this, player, library).setSessionActivity(open).build()
+        PlayerWidget.player = player
+        PlayerWidget.update(this)
+    }
+
+    /** Tells equalizer apps about this app's sound. */
+    private fun announceSound(action: String) {
+        sendBroadcast(
+            Intent(action)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSession)
+                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName),
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -193,6 +236,12 @@ class PlaybackService : MediaLibraryService() {
         focusListener?.let { Settings.unlisten(it) }
         focusListener = null
         SleepTimer.detach()
+        mix?.release()
+        mix = null
+        PlayerWidget.player = null
+        PlayerWidget.update(this)
+        if (audioSession > 0) announceSound(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        audioSession = 0
         Autoplay.detach()
         auto?.release()
         auto = null

@@ -40,7 +40,7 @@ private val LIKED_TINT = Color(0xFF6B3FD1)
 
 /** The cover's average colour, darkened: it tints the top of the page. */
 @Composable
-private fun rememberTint(url: String, fallback: Color): Color {
+internal fun rememberTint(url: String, fallback: Color): Color {
     val context = LocalContext.current
     var tint by remember(url) { mutableStateOf(fallback) }
     LaunchedEffect(url) {
@@ -73,6 +73,8 @@ class ListManage(
     val onDelete: () -> Unit,
     /** Moves the song at one place of the list to another. */
     val onMove: (Int, Int) -> Unit,
+    val onAdd: () -> Unit,
+    val onRemoveMany: (List<Song>) -> Unit,
 )
 
 /**
@@ -103,6 +105,7 @@ fun PlaylistPage(
     var menu by remember(list.id) { mutableStateOf(false) }
     var reordering by remember(list.id) { mutableStateOf(false) }
     val drag = remember(list.id) { DragState() }
+    var selecting by remember(list.id) { mutableStateOf(false) }
 
     val all = songs.orEmpty()
     val ordered = if (sorted) all.sortedBy { it.title.lowercase() } else all
@@ -126,6 +129,8 @@ fun PlaylistPage(
     val tint = rememberTint(list.thumbnail, if (liked) LIKED_TINT else MaterialTheme.colorScheme.surfaceVariant)
     val background = MaterialTheme.colorScheme.background
     val ready = canPlay && shown.isNotEmpty()
+    // The places chosen in what is shown; they start over when that changes.
+    var picked by remember(shown, selecting) { mutableStateOf(emptySet<Int>()) }
 
     fun say(text: String) = Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
 
@@ -145,7 +150,8 @@ fun PlaylistPage(
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint, background)))) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -238,11 +244,32 @@ fun PlaylistPage(
                     modifier = Modifier.draggedRow(drag, i, all.size),
                 )
             }
+        } else if (selecting) {
+            itemsIndexed(shown) { i, song ->
+                val on = i in picked
+                ListItem(
+                    headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Checkbox(checked = on, onCheckedChange = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { picked = if (on) picked - i else picked + i },
+                )
+            }
         } else {
             itemsIndexed(shown) { i, song ->
                 SongRow(song, enabled = canPlay, from = ref) { onPlay(shown, i) }
             }
         }
+    }
+    if (selecting) {
+        val removable = manage != null && manage.owned
+        SelectionBar(
+            chosen = shown.filterIndexed { i, _ -> i in picked },
+            onEnqueue = onEnqueue,
+            onRemove = if (removable) ({ songs -> manage?.onRemoveMany?.invoke(songs) }) else null,
+            onDone = { selecting = false },
+        )
+    }
     }
 
     if (menu) {
@@ -265,6 +292,10 @@ fun PlaylistPage(
                         }
                     }
                     if (manage.owned) {
+                        Option(Icons.Filled.Add, "Agregar canciones") {
+                            menu = false
+                            manage.onAdd()
+                        }
                         Option(Icons.Filled.DragHandle, "Reordenar canciones", all.size > 1) {
                             menu = false
                             searching = false
@@ -284,6 +315,11 @@ fun PlaylistPage(
                             manage.onDelete()
                         }
                     }
+                }
+                Option(Icons.Filled.Checklist, "Seleccionar canciones", any) {
+                    menu = false
+                    reordering = false
+                    selecting = true
                 }
                 Option(Icons.Filled.Sort, if (sorted) "Orden original" else "Ordenar por título", any) {
                     sorted = !sorted
