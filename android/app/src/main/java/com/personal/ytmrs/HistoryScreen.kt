@@ -83,7 +83,8 @@ fun HistoryScreen(canPlay: Boolean, onRadio: (List<Song>, Int) -> Unit, onBack: 
         }
         if (account) {
             Text(
-                "El historial de YouTube Music de tu cuenta. Lo que escuchas en esta app no se envía ahí.",
+                if (Settings.reportHistory) "El historial de YouTube Music de tu cuenta, incluido lo que escuchas aquí."
+                else "El historial de YouTube Music de tu cuenta. Para enviar ahí lo que escuchas aquí, actívalo en Ajustes.",
                 Modifier.padding(16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -105,7 +106,7 @@ fun HistoryScreen(canPlay: Boolean, onRadio: (List<Song>, Int) -> Unit, onBack: 
                     }
                     items(group) { entry ->
                         val song = entry.song
-                        ListItem(
+                        SwipeToQueue(song) { ListItem(
                             leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
                             headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -117,7 +118,7 @@ fun HistoryScreen(canPlay: Boolean, onRadio: (List<Song>, Int) -> Unit, onBack: 
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier.clickable(enabled = canPlay) { onRadio(listOf(song), 0) },
-                        )
+                        ) }
                     }
                 }
             }

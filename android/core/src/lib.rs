@@ -40,8 +40,20 @@ fn http() -> &'static reqwest::Client {
     HTTP.get_or_init(reqwest::Client::new)
 }
 
-async fn stream(video_id: &str) -> anyhow::Result<Value> {
+/// `request` is a video id, or "low:" and one for the data saver.
+async fn stream(request: &str) -> anyhow::Result<Value> {
+    let (video_id, low) = match request.strip_prefix("low:") {
+        Some(id) => (id, true),
+        None => (request, false),
+    };
     let web = search::web(http(), false).await?;
+    if low {
+        // Without a low quality stream, the usual one plays.
+        match innertube::low_audio_stream(http(), video_id, &web.visitor_data).await {
+            Ok(s) => return Ok(json!({ "url": s.url, "size": s.size, "userAgent": innertube::UA })),
+            Err(e) => log::warn!("low quality: {e:#}"),
+        }
+    }
     let found = match innertube::audio_stream(http(), video_id, &web.visitor_data, innertube::Want::Play).await {
         Ok(s) => Ok((s, innertube::UA)),
         Err(first) => {
@@ -101,6 +113,9 @@ pub extern "system" fn Java_com_personal_ytmrs_Core_library<'l>(mut env: JNIEnv<
         }
         if let Some(query) = request["find"].as_str() {
             return runtime().block_on(search::lists(http(), query, request["albums"].as_bool() == Some(true)));
+        }
+        if let Some(id) = request["report"].as_str() {
+            return runtime().block_on(account::report_play(http(), cookie, id));
         }
         if request["history"].as_bool() == Some(true) {
             return runtime().block_on(account::history(http(), cookie));

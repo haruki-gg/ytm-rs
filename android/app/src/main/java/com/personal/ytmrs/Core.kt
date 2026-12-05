@@ -30,12 +30,12 @@ data class Artist(
 )
 
 /** A playlist's or album's songs; [owned] when it can be edited, [saveId] is what saving it needs. */
-data class PageInfo(val songs: List<Song>, val owned: Boolean, val saveId: String?)
+data class PageInfo(val songs: List<Song>, val owned: Boolean, val saveId: String?, val title: String = "", val thumbnail: String = "")
 
 /** An artist's or album's page. */
 data class Link(val id: String, val name: String)
 
-data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?, val unsaveToken: String?)
+data class SongInfo(val mix: List<Song>, val artist: Link?, val album: Link?, val saveToken: String?, val unsaveToken: String?, val own: Song? = null)
 
 data class StreamInfo(val url: String, val size: Long, val userAgent: String)
 
@@ -111,7 +111,7 @@ object Core {
     /** One playlist or album, with what can be done with it. */
     fun page(id: String): PageInfo {
         val a = signed(JSONObject().put("id", id))
-        return PageInfo(parse(a.getJSONArray("items")), a.optBoolean("owned"), if (a.isNull("saveId")) null else a.getString("saveId"))
+        return PageInfo(parse(a.getJSONArray("items")), a.optBoolean("owned"), if (a.isNull("saveId")) null else a.getString("saveId"), a.optString("title"), a.optString("thumbnail"))
     }
 
     /** Albums for the words typed, or with [albums] false, playlists. */
@@ -122,6 +122,19 @@ object Core {
     fun savedAlbums(): List<Song> = parse(signed(JSONObject().put("library", "albums")).getJSONArray("items"))
 
     fun savedArtists(): List<Song> = parse(signed(JSONObject().put("library", "artists")).getJSONArray("items"))
+
+    /** The account's own playlists: those songs can be added to. All of them if YouTube does not say. */
+    fun ownPlaylists(): List<Song> {
+        val items = signed(JSONObject().put("library", "playlists")).getJSONArray("items")
+        val all = parse(items)
+        val own = all.filterIndexed { i, _ -> items.getJSONObject(i).optBoolean("editable") }
+        return own.ifEmpty { all }.filter { it.id != "LM" && it.id != "SE" }
+    }
+
+    /** Puts a played song in the account's YouTube history. */
+    fun reportPlay(id: String) {
+        signed(JSONObject().put("report", id))
+    }
 
     /** What the account played lately on YouTube Music. */
     fun accountHistory(): List<Song> = parse(signed(JSONObject().put("history", true)).getJSONArray("items"))
@@ -135,7 +148,7 @@ object Core {
     fun songInfo(id: String): SongInfo {
         val a = signed(JSONObject().put("song", id))
         fun link(key: String) = a.optJSONObject(key)?.let { Link(it.getString("id"), it.getString("name")) }
-        return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"), if (a.isNull("unsave")) null else a.getString("unsave"))
+        return SongInfo(parse(a.getJSONArray("mix")), link("artist"), link("album"), if (a.isNull("save")) null else a.getString("save"), if (a.isNull("unsave")) null else a.getString("unsave"), a.optJSONObject("own")?.let { parse(org.json.JSONArray().put(it)).first() })
     }
 
     /**
@@ -201,8 +214,9 @@ object Core {
 
     fun spotifyLink(link: String, spDc: String?, dir: String): Source = source(spotifyCall("link", spDc, dir) { put("link", link) })
 
-    fun resolve(videoId: String): StreamInfo {
-        val s = unwrap(stream(videoId)).getJSONObject("ok")
+    /** [low] asks for the data saver's smaller stream. */
+    fun resolve(videoId: String, low: Boolean = false): StreamInfo {
+        val s = unwrap(stream(if (low) "low:$videoId" else videoId)).getJSONObject("ok")
         return StreamInfo(s.getString("url"), s.getLong("size"), s.getString("userAgent"))
     }
 }

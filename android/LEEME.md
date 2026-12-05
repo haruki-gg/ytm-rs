@@ -1,4 +1,4 @@
-# ytm-rs para Android (versión 2.4)
+# ytm-rs para Android (versión 2.8)
 
 Buscar, reproducir (también en segundo plano), biblioteca con me gusta y playlists, descargas,
 radio, letras e importación desde Spotify.
@@ -16,6 +16,24 @@ radio, letras e importación desde Spotify.
 Si falla, abre el paso en rojo y copia el error.
 
 La firma usa los secretos `KEYSTORE_B64` y `KEYSTORE_PASSWORD` del repositorio.
+
+## Novedades de la 2.8 (reúne de la 2.5 a la 2.8)
+**Para subirla hacen falta las carpetas `android` y `src`** (cambia `src/innertube.rs`).
+
+- La música se pausa con llamadas y otras apps (se puede quitar en Ajustes).
+- Las descargas siguen con la app en segundo plano, con su notificación.
+- Girar la pantalla ya no pierde lo abierto; Atrás en Cola o Letra vuelve a la carátula.
+- "Guardar en una playlist" muestra tus playlists.
+- Arrastrar para ordenar la fila y tus playlists (dentro de lo visible en pantalla).
+- Deslizar una canción a la derecha la agrega a la fila.
+- Temporizador de apagado, en el menú de la canción.
+- Sin conexión: abre en Descargas, con las carátulas y letras ya vistas.
+- **Ajustes** (Biblioteca › Ajustes): pausa con otras apps, ahorro de datos, solo Wi-Fi,
+  tamaño de caché e historial de YouTube (apagado de origen).
+- Abrir y compartir enlaces de YouTube. Para abrirlos al tocarlos, en Android 12 o posterior:
+  Ajustes del teléfono › Apps › ytm-rs › Abrir de forma predeterminada › agregar enlaces.
+- Android Auto. Como la app no viene de Play Store, en Android Auto hay que activar el modo de
+  desarrollador (tocar varias veces la versión) y luego "Fuentes desconocidas".
 
 ## Novedades de la 2.4
 - **Búsqueda de álbumes, playlists y artistas**: al escribir aparecen los filtros Todo, Álbumes,

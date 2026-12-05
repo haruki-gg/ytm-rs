@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,11 +43,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Set by the notification: the app opens on the player. */
         const val OPEN_PLAYER = "open_player"
+        /** A link opened or shared from another app. */
+        const val LINK = "link"
     }
 
     private var future: ListenableFuture<MediaController>? = null
     private var controller by mutableStateOf<MediaController?>(null)
     private var openPlayer by mutableStateOf(false)
+    private var link by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +58,7 @@ class MainActivity : ComponentActivity() {
         Store.init(this)
         Downloads.init(this)
         SpotifyAuth.init(this)
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) link = intent.getStringExtra(LINK)
         // Only a fresh start: a screen turned sideways keeps the intent that opened it.
         openPlayer = savedInstanceState == null && intent.getBooleanExtra(OPEN_PLAYER, false)
         setContent {
@@ -66,7 +71,7 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFF0E1214),
                 ),
             ) {
-                Surface(Modifier.fillMaxSize()) { App(controller, openPlayer) { openPlayer = false } }
+                Surface(Modifier.fillMaxSize()) { App(controller, openPlayer, { openPlayer = false }, link) { link = null } }
             }
         }
     }
@@ -75,6 +80,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(OPEN_PLAYER, false)) openPlayer = true
+        intent.getStringExtra(LINK)?.let { link = it }
     }
 
     override fun onStart() {
@@ -94,7 +100,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, from: PlaylistRef? = null, onClick: () -> Unit) {
+fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, from: PlaylistRef? = null, onClick: () -> Unit) = SwipeToQueue(song) {
     ListItem(
         headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -107,7 +113,7 @@ fun SongRow(song: Song, enabled: Boolean, menu: Boolean = true, from: PlaylistRe
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: () -> Unit) {
+private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: () -> Unit, link: String?, onLinkOpened: () -> Unit) {
     val context = LocalContext.current
     val now = rememberPlayerState(player)
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -116,6 +122,11 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
     val home = remember { HomeState() }
     val search = remember { SearchState() }
     val downloads = remember { DownloadsState() }
+
+    // Without a connection the app opens on what is on the phone.
+    LaunchedEffect(Unit) {
+        if (!Net.online && (Store.downloads.isNotEmpty() || Store.savedLists.isNotEmpty())) tab = 3
+    }
 
     // From the notification: the player opens over whatever was showing.
     LaunchedEffect(openPlayer) {
@@ -190,9 +201,47 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
         Autoplay.start(song, list.filterIndexed { i, s -> i > index && s.id != song.id })
     }
 
+    // A link from another app: a song plays, a list or an artist opens. Waits for the player.
+    LaunchedEffect(link, player) {
+        if (link == null || player == null) return@LaunchedEffect
+        when (val target = parseLink(link)) {
+            is YtLink.SongLink -> {
+                val found = try {
+                    withContext(Dispatchers.IO) { Core.songInfo(target.id) }.own
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                playRadio(listOf(found ?: Song(target.id, "Canción de YouTube", "", "https://i.ytimg.com/vi/${target.id}/mqdefault.jpg")), 0)
+                expanded = true
+            }
+            is YtLink.ListLink -> {
+                home.list.open(Song(target.id, "", "", ""))
+                tab = 0
+                expanded = false
+            }
+            is YtLink.ArtistLink -> {
+                search.openArtist(target.id)
+                tab = 1
+                expanded = false
+            }
+            null -> Toast.makeText(context.applicationContext, "No es un enlace de YouTube que se pueda abrir", Toast.LENGTH_LONG).show()
+        }
+        onLinkOpened()
+    }
+
+    // Swiping a row adds its song to the end of the queue.
+    val swipeAdd: ((Song) -> Unit)? = if (player == null) null else { song ->
+        enqueue(song, false)
+        Toast.makeText(context.applicationContext, "Agregada a la fila: ${song.title}", Toast.LENGTH_SHORT).show()
+    }
+
+    CompositionLocalProvider(LocalEnqueue provides swipeAdd) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.weight(1f)) {
             // Only while playing: a song loaded paused after a restart waits quietly for its turn.
+            if (!Net.online) Text("Sin conexión: puedes escuchar tus descargas", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             now.error?.takeIf { now.playing }?.let { Text("No se pudo reproducir: $it", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, maxLines = 3) }
             when (tab) {
                 0 -> Home(home, player != null, ::playList, ::enqueueAll, ::playRadio)
@@ -208,6 +257,7 @@ private fun App(player: MediaController?, openPlayer: Boolean, onPlayerOpened: (
                 NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
             }
         }
+    }
     }
 
     if (expanded && player != null && now.item != null) {

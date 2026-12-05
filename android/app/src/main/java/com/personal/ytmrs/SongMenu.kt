@@ -72,6 +72,7 @@ fun SongSheet(
     var picking by remember(song.id) { mutableStateOf(false) }
     var naming by remember(song.id) { mutableStateOf(false) }
     var busy by remember(song.id) { mutableStateOf(false) }
+    var timing by remember(song.id) { mutableStateOf(false) }
 
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
     fun close() {
@@ -123,6 +124,28 @@ fun SongSheet(
         if (busy || (info == null && failed == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
         failed?.let { Text("Algunas opciones no están disponibles: $it", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), maxLines = 3) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            if (timing) {
+                Option(Icons.Filled.ArrowBack, "Volver") { timing = false }
+                listOf(5, 15, 30, 45, 60).forEach { minutes ->
+                    Option(Icons.Filled.Bedtime, "En $minutes minutos") {
+                        SleepTimer.after(minutes)
+                        say("La música se pausará en $minutes minutos")
+                        close()
+                    }
+                }
+                Option(Icons.Filled.MusicNote, "Al terminar la canción") {
+                    SleepTimer.atEndOfSong()
+                    say("La música se pausará al terminar la canción")
+                    close()
+                }
+                if (SleepTimer.endOfSong || SleepTimer.endsAt > 0L) {
+                    Option(Icons.Filled.Close, "Quitar temporizador") {
+                        SleepTimer.cancel()
+                        close()
+                    }
+                }
+                return@Column
+            }
             if (picking) {
                 Option(Icons.Filled.ArrowBack, "Volver") { picking = false }
                 Option(Icons.Filled.Add, "Nueva playlist") { naming = true }
@@ -163,8 +186,8 @@ fun SongSheet(
                         picking = true
                         scope.launch {
                             try {
-                                // Liked Music is the thumb's job.
-                                playlists = withContext(Dispatchers.IO) { Core.account() }.filter { it.id != "LM" }
+                                // Only your own take songs; Liked Music is the thumb's job.
+                                playlists = withContext(Dispatchers.IO) { Core.ownPlaylists() }
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -236,6 +259,7 @@ fun SongSheet(
                 Store.togglePin(song)
                 close()
             }
+            Option(Icons.Filled.Bedtime, SleepTimer.label()) { timing = true }
             Option(Icons.Filled.Block, "No me interesa") {
                 Store.hideSong(song.id)
                 say("No volverá a salir en Inicio ni en los mix")

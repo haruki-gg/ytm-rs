@@ -14,13 +14,11 @@ import java.io.File
 /**
  * The audio of the songs played lately, on the phone: playing one again (or going back in it) does
  * not use the network, and a song that was heard whole plays without a connection. The oldest
- * are dropped when it grows past [LIMIT]. Android may also empty it when the phone is short of space.
+ * are dropped when it grows past the size chosen in Ajustes. Android may also empty it when the phone is short of space.
  */
 @OptIn(UnstableApi::class)
 object AudioCache {
-    private const val LIMIT = 300L * 1024 * 1024
-
-    private var cache: SimpleCache? = null
+        private var cache: SimpleCache? = null
 
     /** The same address the player gives each song, which is also its key in the cache. */
     private fun key(id: String) = "ytm://track/$id"
@@ -29,7 +27,7 @@ object AudioCache {
     fun get(context: Context): SimpleCache {
         cache?.let { return it }
         val app = context.applicationContext
-        return SimpleCache(File(app.cacheDir, "audio"), LeastRecentlyUsedCacheEvictor(LIMIT), StandaloneDatabaseProvider(app)).also { cache = it }
+        return SimpleCache(File(app.cacheDir, "audio"), LeastRecentlyUsedCacheEvictor(Settings.cacheMb * 1024L * 1024), StandaloneDatabaseProvider(app)).also { cache = it }
     }
 
     /** Only one SimpleCache may use the folder: the playback service lets go of it when it ends. */
@@ -46,6 +44,7 @@ object AudioCache {
     @Synchronized
     fun forget(context: Context, id: String) {
         runCatching { get(context).removeResource(key(id)) }
+        runCatching { get(context).removeResource(key(id) + "#low") }
     }
 
     @Synchronized

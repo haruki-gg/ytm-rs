@@ -71,6 +71,8 @@ class ListManage(
     val onRename: () -> Unit,
     val onPrivacy: () -> Unit,
     val onDelete: () -> Unit,
+    /** Moves the song at one place of the list to another. */
+    val onMove: (Int, Int) -> Unit,
 )
 
 /**
@@ -99,6 +101,8 @@ fun PlaylistPage(
     var searching by remember(list.id) { mutableStateOf(false) }
     var query by remember(list.id) { mutableStateOf("") }
     var menu by remember(list.id) { mutableStateOf(false) }
+    var reordering by remember(list.id) { mutableStateOf(false) }
+    val drag = remember(list.id) { DragState() }
 
     val all = songs.orEmpty()
     val ordered = if (sorted) all.sortedBy { it.title.lowercase() } else all
@@ -217,8 +221,27 @@ fun PlaylistPage(
         if (songs == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (songs?.isEmpty() == true) item { Text("No hay canciones", Modifier.padding(16.dp)) }
         if (songs != null && songs.isNotEmpty() && shown.isEmpty()) item { Text("Sin resultados", Modifier.padding(16.dp)) }
-        itemsIndexed(shown) { i, song ->
-            SongRow(song, enabled = canPlay, from = ref) { onPlay(shown, i) }
+        if (reordering && manage != null && manage.owned) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Arrastra para ordenar", Modifier.weight(1f))
+                    TextButton(onClick = { reordering = false }) { Text("Listo") }
+                }
+            }
+            // The list's own order, whatever the screen was sorted or filtered by.
+            itemsIndexed(all) { i, song ->
+                ListItem(
+                    headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(song.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingContent = { DragHandle(drag, i, all.size, manage.onMove) },
+                    colors = ListItemDefaults.colors(containerColor = if (drag.from == i) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent),
+                    modifier = Modifier.draggedRow(drag, i, all.size),
+                )
+            }
+        } else {
+            itemsIndexed(shown) { i, song ->
+                SongRow(song, enabled = canPlay, from = ref) { onPlay(shown, i) }
+            }
         }
     }
 
@@ -242,6 +265,12 @@ fun PlaylistPage(
                         }
                     }
                     if (manage.owned) {
+                        Option(Icons.Filled.DragHandle, "Reordenar canciones", all.size > 1) {
+                            menu = false
+                            searching = false
+                            sorted = false
+                            reordering = true
+                        }
                         Option(Icons.Filled.Edit, "Cambiar nombre") {
                             menu = false
                             manage.onRename()

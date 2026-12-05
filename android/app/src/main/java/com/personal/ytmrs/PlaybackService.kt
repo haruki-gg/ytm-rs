@@ -2,6 +2,7 @@ package com.personal.ytmrs
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -19,9 +20,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 
 /** After this many songs in a row that fail, playback stops instead of going through the whole queue. */
 private const val MAX_FAILURES = 5
@@ -31,8 +31,22 @@ private const val SAVE_EVERY_MS = 15_000L
 
 /** Keeps playing in the background, with the system's media notification. */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private var auto: AutoLibrary? = null
+    private var focusListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    /** The song already sent to the account's history, until another one starts. */
+    private var reported: String? = null
+
+    /** Half a minute of a song counts as having played it. */
+    private val report = Runnable {
+        val player = session?.player ?: return@Runnable
+        val id = player.currentMediaItem?.mediaId ?: return@Runnable
+        if (!player.isPlaying || id == reported || !Settings.reportHistory || !Account.signedIn()) return@Runnable
+        reported = id
+        // A report that fails is only that song missing from the history.
+        Thread { runCatching { Core.reportPlay(id) } }.start()
+    }
     private val handler = Handler(Looper.getMainLooper())
     private var failures = 0
 
@@ -78,8 +92,16 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            reported = null
+            handler.removeCallbacks(report)
+            if (session?.player?.isPlaying == true) handler.postDelayed(report, 30_000)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             handler.removeCallbacks(tick)
+            handler.removeCallbacks(report)
+            if (isPlaying) handler.postDelayed(report, 30_000)
             if (isPlaying) {
                 failures = 0
                 handler.postDelayed(tick, SAVE_EVERY_MS)
@@ -108,6 +130,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        Settings.init(this)
         Store.init(this)
         Downloads.init(this)
         // Downloaded songs are read from their file; the rest go through the cache on the phone.
@@ -115,6 +138,11 @@ class PlaybackService : MediaSessionService() {
             .setCache(AudioCache.get(this))
             .setUpstreamDataSourceFactory(DataSource.Factory { YouTubeDataSource() })
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            // The data saver's audio is kept apart: it is another file.
+            .setCacheKeyFactory { spec ->
+                val id = spec.uri.lastPathSegment
+                if (id != null && lowQuality(id)) "${spec.uri}#low" else spec.uri.toString()
+            }
         val sources = DataSource.Factory { RoutingDataSource(YouTubeDataSource(), cached.createDataSource()) }
         // More audio is read ahead than the default, so a weak signal does not cut the music.
         val buffering = DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 90_000, 2_500, 5_000).build()
@@ -124,11 +152,15 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        // No audio focus is asked for: calls and other apps neither stop nor block the music.
-        player.setAudioAttributes(
-            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-            false,
-        )
+        // With audio focus, calls and other apps' sound pause the music; Ajustes can turn that off.
+        val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+        player.setAudioAttributes(attributes, Settings.pauseForOthers)
+        val focus = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == Settings.FOCUS) player.setAudioAttributes(attributes, Settings.pauseForOthers)
+        }
+        focusListener = focus
+        Settings.listen(focus)
+        SleepTimer.attach(player)
         Autoplay.attach(player)
         // The queue as it was left; the watcher starts after it so loading it is not saved over itself.
         QueueMemory.restore(this, player)
@@ -142,19 +174,12 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_stat_music) })
-        session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(object : MediaSession.Callback {
-            // A controller's items arrive without their URI: put it back.
-            override fun onAddMediaItems(
-                mediaSession: MediaSession,
-                controller: MediaSession.ControllerInfo,
-                mediaItems: MutableList<MediaItem>,
-            ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(
-                mediaItems.map { it.buildUpon().setUri("ytm://track/${it.mediaId}").build() }.toMutableList(),
-            )
-        }).build()
+        val library = AutoLibrary(packageName)
+        auto = library
+        session = MediaLibrarySession.Builder(this, player, library).setSessionActivity(open).build()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
@@ -165,7 +190,12 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         // Before the radio is stopped and the player released: the queue is kept as it is.
         session?.player?.let { QueueMemory.save(this, it) }
+        focusListener?.let { Settings.unlisten(it) }
+        focusListener = null
+        SleepTimer.detach()
         Autoplay.detach()
+        auto?.release()
+        auto = null
         session?.run {
             player.removeListener(watcher)
             player.release()

@@ -172,7 +172,12 @@ fn card(item: &Value) -> Option<Value> {
     let id = id.strip_prefix("VL").or_else(|| id.starts_with("MPRE").then_some(id))?;
     let text = |v: &Value| list(&v["runs"]).iter().filter_map(|x| x["text"].as_str()).collect::<String>();
     let thumb = list(&r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
-    Some(json!({"id": id, "title": text(&r["title"]), "subtitle": text(&r["subtitle"]), "thumbnail": thumb}))
+    // Only your own playlists offer to be edited or deleted.
+    let editable = list(&r["menu"]["menuRenderer"]["items"]).iter().any(|i| {
+        let n = &i["menuNavigationItemRenderer"];
+        !n["navigationEndpoint"]["playlistEditorEndpoint"].is_null() || n["icon"]["iconType"] == "DELETE"
+    });
+    Some(json!({"id": id, "title": text(&r["title"]), "subtitle": text(&r["subtitle"]), "thumbnail": thumb, "editable": editable}))
 }
 
 /// The library's playlists, or with `albums` the albums saved to it.
@@ -304,7 +309,10 @@ pub async fn playlist(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow:
             }
         }
     }
-    Ok(json!({"items": found, "owned": owned, "saveId": save_id, "cookies": session.replaced}))
+    // For a list opened from a link, which comes with no name.
+    let title = runs_text(&head["title"]);
+    let cover = list(&head["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]).last().and_then(|t| t["url"].as_str()).unwrap_or_default();
+    Ok(json!({"items": found, "owned": owned, "saveId": save_id, "title": title, "thumbnail": cover, "cookies": session.replaced}))
 }
 
 fn runs_text(v: &Value) -> String {
@@ -438,8 +446,9 @@ pub async fn song_info(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow
     let save = token(&["LIBRARY_ADD", "BOOKMARK_BORDER"]);
     let unsave = token(&["LIBRARY_SAVED", "BOOKMARK"]);
     let mix: Vec<Value> = entries.iter().filter_map(|e| panel_song(e)).filter(|s| s["id"] != id).collect();
+    let this = panel_song(own);
     let (artist, album) = (link("MUSIC_PAGE_TYPE_ARTIST"), link("MUSIC_PAGE_TYPE_ALBUM"));
-    Ok(json!({"mix": mix, "artist": artist, "album": album, "save": save, "unsave": unsave, "cookies": session.replaced}))
+    Ok(json!({"own": this, "mix": mix, "artist": artist, "album": album, "save": save, "unsave": unsave, "cookies": session.replaced}))
 }
 
 /// A new private playlist holding `ids` (possibly none). The first hundred go in with it, the rest are added after.
@@ -479,6 +488,14 @@ pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, 
         "rename" => ("browse/edit_playlist", json!({"playlistId": id, "actions": [{"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": target}]})),
         "privacy" => ("browse/edit_playlist", json!({"playlistId": id, "actions": [{"action": "ACTION_SET_PLAYLIST_PRIVACY", "playlistPrivacy": target}]})),
         "delete" => ("playlist/delete", json!({"playlistId": id})),
+        // The entry `set_id` goes just before the entry `target`, or to the end without one.
+        "move" => {
+            let mut action = json!({"action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": set_id});
+            if !target.is_empty() {
+                action["movedSetVideoIdSuccessor"] = target.into();
+            }
+            ("browse/edit_playlist", json!({"playlistId": id, "actions": [action]}))
+        }
         "follow" => ("subscription/subscribe", json!({"channelIds": [id]})),
         "unfollow" => ("subscription/unsubscribe", json!({"channelIds": [id]})),
         _ => anyhow::bail!("unknown change"),
@@ -486,5 +503,71 @@ pub async fn change(http: &reqwest::Client, cookie: &str, kind: &str, id: &str, 
     let v = session.call(http, endpoint, body).await?;
     let refused = v["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) || ((kind == "save" || kind == "unsave") && v["feedbackResponses"][0]["isProcessed"] != true);
     anyhow::ensure!(!refused, "YouTube no aceptó el cambio (¿la canción ya está o la lista no es tuya?)");
+    Ok(json!({"cookies": session.replaced}))
+}
+
+/// The current player's signatureTimestamp: without it YouTube leaves the stats URL out.
+async fn signature_timestamp(http: &reqwest::Client) -> anyhow::Result<u32> {
+    static CACHE: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
+    let cached = *CACHE.lock().unwrap();
+    if let Some((sts, at)) = cached
+        && at.elapsed() < Duration::from_secs(6 * 60 * 60)
+    {
+        return Ok(sts);
+    }
+    let get = |url: String| http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(30)).send();
+    let iframe = get("https://www.youtube.com/iframe_api".to_owned()).await?.error_for_status()?.text().await?;
+    // The address is escaped in the script: "...\/s\/player\/<id>\/...".
+    let plain = iframe.replace('\\', "");
+    let player = search::between(&plain, "/s/player/", "/").ok_or_else(|| anyhow::anyhow!("no player version"))?;
+    let base = get(format!("https://www.youtube.com/s/player/{player}/player_ias.vflset/en_US/base.js")).await?.error_for_status()?.text().await?;
+    let sts = ["signatureTimestamp:", "sts:"]
+        .iter()
+        .find_map(|key| {
+            base.match_indices(key).find_map(|(i, _)| {
+                let digits: String = base[i + key.len()..].chars().take_while(char::is_ascii_digit).collect();
+                (digits.len() == 5).then(|| digits.parse::<u32>().ok()).flatten()
+            })
+        })
+        .ok_or_else(|| anyhow::anyhow!("no signatureTimestamp"))?;
+    *CACHE.lock().unwrap() = Some((sts, Instant::now()));
+    Ok(sts)
+}
+
+/// Tells YouTube the account played a song, so it lands in its watch history, the way the
+/// desktop app does: the player answer carries a stats address that is asked once.
+pub async fn report_play(http: &reqwest::Client, cookie: &str, id: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(get(cookie, "SAPISID").is_some(), EXPIRED);
+    let mut session = Session::open(http, cookie).await?;
+    let sts = signature_timestamp(http).await?;
+    let body = json!({"videoId": id, "contentCheckOk": true, "racyCheckOk": true, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": sts}}});
+    let v = session.call(http, "player", body).await?;
+    let url = v["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].as_str().ok_or_else(|| anyhow::anyhow!("no playback tracking address"))?;
+    // A client playback nonce: 16 characters from the web player's alphabet.
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut x = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64 | 1;
+    let cpn: String = (0..16)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            ALPHABET[(x & 63) as usize] as char
+        })
+        .collect();
+    let resp = http
+        .get(url)
+        .query(&[("ver", "2"), ("c", "WEB_REMIX"), ("cpn", cpn.as_str())])
+        .header("User-Agent", UA)
+        .header("Origin", ORIGIN)
+        .header("X-Origin", ORIGIN)
+        .header("Referer", ORIGIN)
+        .header("X-Goog-AuthUser", &session.info.index)
+        .header("Authorization", session.authorization()?)
+        .header("Cookie", &session.cookie)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await?;
+    session.keep(resp.headers());
+    resp.error_for_status()?;
     Ok(json!({"cookies": session.replaced}))
 }

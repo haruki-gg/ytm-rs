@@ -300,7 +300,7 @@ private fun WordRow(text: String, typed: String, icon: ImageVector, onSend: () -
 }
 
 @Composable
-internal fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) {
+internal fun ResultRow(song: Song, enabled: Boolean, onClick: () -> Unit) = SwipeToQueue(song) {
     ListItem(
         leadingContent = { AsyncImage(song.thumbnail, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop) },
         headlineContent = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },

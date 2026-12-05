@@ -107,6 +107,27 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
     pick_audio(&resp, video_id, want, "visionOS")
 }
 
+/// [`audio_stream`] at about half the data (Opus 70 or 50 kbps), for the Android app's data
+/// saver; AAC where the song has no Opus.
+#[allow(dead_code)]
+pub async fn low_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    [250_u64, 249, 139, 140]
+        .iter()
+        .find_map(|itag| {
+            let f = audio_format(formats, *itag)?;
+            Some(Stream {
+                url: f["url"].as_str()?.to_owned(),
+                size: f["contentLength"].as_str()?.parse().ok()?,
+                duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
+                loudness_db: loudness(&resp, f),
+                opus: matches!(*itag, 249 | 250),
+            })
+        })
+        .ok_or_else(|| anyhow::anyhow!("no low quality audio stream"))
+}
+
 /// [`audio_stream`] as iOS Producer, for a Made for Kids song (see [`IOS_PRODUCER`]).
 pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await?;

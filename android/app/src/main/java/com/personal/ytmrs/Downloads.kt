@@ -5,6 +5,8 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import coil.imageLoader
+import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,24 @@ object Downloads {
     var lists by mutableStateOf(emptyMap<String, ListJob>())
         private set
 
+    fun busy() = active.isNotEmpty() || lists.isNotEmpty()
+
+    /** What the downloads notification says. */
+    fun summary(): String {
+        val total = lists.values.sumOf { it.total } + active.size
+        val done = lists.values.sumOf { it.done + it.failed }
+        return if (total <= 1) "1 canción" else "$done de $total canciones"
+    }
+
+    private fun blocked() = Settings.wifiOnly && Net.metered()
+
+    /** Covers are fetched now, to be there without a connection. */
+    private fun keepCovers(context: Context, songs: List<Song>) {
+        songs.map { it.thumbnail }.filter { it.isNotEmpty() }.distinct().forEach {
+            context.imageLoader.enqueue(ImageRequest.Builder(context).data(it).build())
+        }
+    }
+
     fun init(context: Context) {
         folder = File(context.filesDir, "downloads").apply { mkdirs() }
     }
@@ -55,7 +75,13 @@ object Downloads {
             Toast.makeText(app, "Descargada: ${song.title}", Toast.LENGTH_SHORT).show()
             return
         }
+        if (blocked()) {
+            Toast.makeText(app, "Estás con datos móviles: las descargas esperan Wi-Fi (Ajustes)", Toast.LENGTH_LONG).show()
+            return
+        }
         active = active + song.id
+        DownloadService.start(app)
+        keepCovers(app, listOf(song))
         Toast.makeText(app, "Descargando…", Toast.LENGTH_SHORT).show()
         scope.launch {
             val message = try {
@@ -86,7 +112,13 @@ object Downloads {
         val dir = folder ?: return
         if (list.id in lists || songs.isEmpty()) return
         val app = context.applicationContext
+        if (blocked() && songs.any { file(it.id) == null }) {
+            Toast.makeText(app, "Estás con datos móviles: las descargas esperan Wi-Fi (Ajustes)", Toast.LENGTH_LONG).show()
+            return
+        }
         lists = lists + (list.id to ListJob(list, songs.size, 0, 0))
+        DownloadService.start(app)
+        keepCovers(app, songs + list)
         Toast.makeText(app, "Descargando ${songs.size} canciones…", Toast.LENGTH_SHORT).show()
         jobs[list.id] = scope.launch {
             var done = 0
@@ -158,6 +190,7 @@ object Downloads {
         into.outputStream().use { out ->
             var at = 0L
             while (at < info.size) {
+                if (blocked()) throw java.io.IOException("se perdió el Wi-Fi")
                 val end = minOf(info.size, at + PIECE) - 1
                 val c = URL("${info.url}&range=$at-$end").openConnection() as HttpURLConnection
                 try {

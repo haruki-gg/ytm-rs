@@ -1,5 +1,6 @@
 package com.personal.ytmrs
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -196,6 +197,9 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
         }
     }
 
+    // Back leaves the queue or the lyrics before it leaves the player.
+    BackHandler(enabled = view != View.Cover) { view = View.Cover }
+
     // A Surface takes the touches, so none reach the search screen underneath.
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -254,6 +258,7 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                 } else if (view == View.Queue) {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, state.index - 1))
                     val upcoming = state.queue.size - state.index - 1
+                    val drag = remember { DragState() }
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -280,19 +285,20 @@ fun PlayerScreen(player: Player, state: PlayerState, onClose: () -> Unit) {
                                     supportingContent = { Text(m.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     trailingContent = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(onClick = { player.moveMediaItem(i, i - 1) }, enabled = i > 0, modifier = Modifier.size(36.dp)) {
-                                                Icon(Icons.Filled.KeyboardArrowUp, "Subir en la cola")
-                                            }
-                                            IconButton(onClick = { player.moveMediaItem(i, i + 1) }, enabled = i < state.queue.size - 1, modifier = Modifier.size(36.dp)) {
-                                                Icon(Icons.Filled.KeyboardArrowDown, "Bajar en la cola")
+                                            // Far moves without dragging across the whole queue.
+                                            if (i > state.index + 1) {
+                                                IconButton(onClick = { player.moveMediaItem(i, state.index + 1) }, modifier = Modifier.size(36.dp)) {
+                                                    Icon(Icons.Filled.VerticalAlignTop, "Poner a continuación")
+                                                }
                                             }
                                             IconButton(onClick = { player.removeMediaItem(i) }, modifier = Modifier.size(36.dp)) {
                                                 Icon(Icons.Filled.Close, "Quitar de la cola")
                                             }
+                                            DragHandle(drag, i, state.queue.size) { from, to -> player.moveMediaItem(from, to) }
                                         }
                                     },
-                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    modifier = Modifier.clickable {
+                                    colors = ListItemDefaults.colors(containerColor = if (drag.from == i) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent),
+                                    modifier = Modifier.draggedRow(drag, i, state.queue.size).clickable {
                                         player.seekTo(i, 0L)
                                         player.prepare()
                                         player.play()

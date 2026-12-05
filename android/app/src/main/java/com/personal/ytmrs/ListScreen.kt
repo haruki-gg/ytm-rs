@@ -46,6 +46,11 @@ class OpenList {
         attempt++
     }
 
+    /** A list opened from a link learns its name and cover once read. */
+    fun fill(title: String, thumbnail: String) {
+        list = list?.let { it.copy(title = it.title.ifEmpty { title }, thumbnail = it.thumbnail.ifEmpty { thumbnail }) }
+    }
+
     fun renamed(title: String) {
         list = list?.copy(title = title)
     }
@@ -96,6 +101,31 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
         }
     }
 
+    /** Shown at once; a move YouTube refuses reads the list again. */
+    fun move(from: Int, to: Int) {
+        val before = state.page ?: return
+        if (busy || from !in before.songs.indices || to !in before.songs.indices) return
+        val songs = before.songs.toMutableList()
+        val moved = songs.removeAt(from)
+        songs.add(to, moved)
+        val setId = moved.setId ?: return
+        val next = songs.getOrNull(to + 1)
+        val successor = if (next == null) "" else next.setId ?: return
+        busy = true
+        state.page = before.copy(songs = songs)
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { Core.change("move", list.id, successor, setId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("No se pudo mover. Si la playlist no está en orden manual, YouTube no deja reordenarla.")
+                state.reload()
+            }
+            busy = false
+        }
+    }
+
     BackHandler { state.close() }
     LaunchedEffect(list.id, state.attempt, state.page == null) {
         if (state.page != null) return@LaunchedEffect
@@ -103,6 +133,7 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
         try {
             val found = withContext(Dispatchers.IO) { Core.page(list.id) }
             if (list.id == "LM") Store.syncLikes(found.songs)
+            if (list.title.isEmpty()) state.fill(found.title.ifEmpty { "Playlist" }, found.thumbnail)
             // An album's rows have no covers of their own: they take the album's.
             state.page = found.copy(songs = found.songs.map { if (it.thumbnail.isEmpty()) it.copy(thumbnail = list.thumbnail) else it })
         } catch (e: CancellationException) {
@@ -149,6 +180,7 @@ fun ListScreen(state: OpenList, canPlay: Boolean, onPlay: (List<Song>, Int) -> U
             onRename = { renaming = true },
             onPrivacy = { privacy = true },
             onDelete = { deleting = true },
+            onMove = { from, to -> move(from, to) },
         )
     }
 

@@ -1,6 +1,9 @@
 package com.personal.ytmrs
 
+import android.content.Context
 import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,13 +79,32 @@ private fun fetch(title: String, subtitle: String, seconds: Long): Lyrics {
     return found ?: Lyrics.Missing("No se encontró la letra")
 }
 
+/** Lyrics once read are kept on the phone, to show without a connection. */
+private fun stored(context: Context, id: String) = File(File(context.filesDir, "lyrics").apply { mkdirs() }, id)
+
+private fun readStored(context: Context, id: String): Lyrics.Found? = runCatching {
+    val o = JSONObject(stored(context, id).readText())
+    val a = o.getJSONArray("lines")
+    Lyrics.Found(List(a.length()) { Line(a.getJSONObject(it).getLong("at"), a.getJSONObject(it).getString("text")) }, o.getBoolean("synced"))
+}.getOrNull()
+
+private fun store(context: Context, id: String, lyrics: Lyrics.Found) {
+    runCatching {
+        val a = JSONArray(lyrics.lines.map { JSONObject().put("at", it.at).put("text", it.text) })
+        stored(context, id).writeText(JSONObject().put("synced", lyrics.synced).put("lines", a).toString())
+    }
+}
+
 @Composable
 fun rememberLyrics(id: String, title: String, subtitle: String, durationMs: Long): Lyrics {
+    val context = LocalContext.current.applicationContext
     var lyrics by remember(id) { mutableStateOf(cache[id] ?: Lyrics.Loading) }
     LaunchedEffect(id, durationMs > 0) {
         if (durationMs <= 0 || cache.containsKey(id)) return@LaunchedEffect
         lyrics = try {
-            withContext(Dispatchers.IO) { fetch(title, subtitle, durationMs / 1000) }.also { cache[id] = it }
+            withContext(Dispatchers.IO) {
+                readStored(context, id) ?: fetch(title, subtitle, durationMs / 1000).also { if (it is Lyrics.Found) store(context, id, it) }
+            }.also { cache[id] = it }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

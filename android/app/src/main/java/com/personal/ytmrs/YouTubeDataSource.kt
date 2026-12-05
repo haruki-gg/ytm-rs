@@ -16,10 +16,15 @@ private const val LIFETIME_MS = 60 * 60 * 1000L
 
 private val cache = ConcurrentHashMap<String, Pair<StreamInfo, Long>>()
 
+private val quality = ConcurrentHashMap<String, Boolean>()
+
+/** Whether [id] plays in the data saver's quality: decided once, so a song never changes midway. */
+fun lowQuality(id: String): Boolean = quality.getOrPut(id) { Settings.dataSaver }
+
 private fun resolve(id: String): StreamInfo {
     val now = System.currentTimeMillis()
     cache[id]?.let { (info, at) -> if (now - at < LIFETIME_MS) return info }
-    return Core.resolve(id).also { cache[id] = it to now }
+    return Core.resolve(id, lowQuality(id)).also { cache[id] = it to now }
 }
 
 private val warming = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
